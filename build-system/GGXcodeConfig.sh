@@ -77,6 +77,10 @@ mkdir -p "$OUT_DIR"
     # 2026-10-31) keeps the path, so the stale list matched no Xcode and analysis failed. The version
     # here makes every Xcode update re-run it.
     echo "build --repo_env=XCODE_VERSION=$full"
+    # Runtime availability checks cannot make iOS 27 declarations visible to SDK 26.
+    if [[ "$(sdk_version iphoneos)" == 26.* ]]; then
+        echo "build --define=gg_ios_sdk_26=1"
+    fi
 } > "$OUT_RC"
 
 echo "xcode      : $full ($developer_dir) -> $OUT_DIR/BUILD, $OUT_RC"

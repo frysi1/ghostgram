@@ -15,7 +15,10 @@ swift_library(
     ],
     copts = [
         "-warnings-as-errors",
-    ],
+    ] + select({
+        "//build-system/bazel-utils:gg_ios_sdk_26": ["-DGG_IOS_SDK_26"],
+        "//conditions:default": [],
+    }),
     deps = [
     	"//submodules/ObjCRuntimeUtils:ObjCRuntimeUtils",
     	"//submodules/UIKitRuntimeUtils:UIKitRuntimeUtils",

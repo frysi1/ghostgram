@@ -52,8 +52,9 @@ swift_library(
         "-warnings-as-errors",
     ],
     # ScreenCaptureKit (in-app screen sharing, iOS 27) is in the device SDK only: weak, so iOS 15-26
-    # launch, and not on the simulator, whose SDK has no such framework to link against.
+    # launch. SDK 26 and simulator builds use the existing broadcast extension.
     linkopts = select({
+        "//build-system/bazel-utils:gg_ios_sdk_26": [],
         "@build_bazel_apple_support//constraints:simulator": [],
         "//conditions:default": ["-Wl,-weak_framework,ScreenCaptureKit"],
     }),

@@ -381,6 +381,8 @@ final class WebProxyWebViewCarrier: NSObject, WKNavigationDelegate, WKUIDelegate
     /// Geolocation. Public from iOS 27 / macOS 27; below that WebKit decides without
     /// asking the app, and `navigator.geolocation` being shimmed away is what stops the
     /// page from reaching it.
+    // SDK 26 lacks this optional WKUIDelegate requirement, so Swift cannot infer its ObjC selector.
+    @objc(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
     @available(macOS 27.0, iOS 27.0, *)
     func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.deny)

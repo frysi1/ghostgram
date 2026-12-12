@@ -28,12 +28,14 @@ jobs:
           cat > "$RUNNER_TEMP/probe.swift" <<'SWIFT'
           import UIKit
           import CoreTelephony
+          import WebKit
           @MainActor func inspect(_ view: UIView) async throws {
               if #available(iOS 27.1, *) {
                   _ = view.reservedRegions(kind: .division)
                   _ = view.reservedRegions(kind: .occlusion)
               }
               if #available(iOS 27, *) {
+                  _ = #selector(WKUIDelegate.webView(_:requestGeolocationPermissionFor:initiatedByFrame:decisionHandler:))
                   let _: CTCellularPlanStatusAuthorization = try await CTCellularPlanStatus.authorizationStatus(forPhoneNumber: "")
                   _ = try await CTCellularPlanStatus.requestAuthorization(forPhoneNumber: "")
                   _ = try await CTCellularPlanStatus.hint(forPhoneNumber: "")
@@ -89,6 +91,7 @@ jobs:
           if grep -E '^[-+U]' diagnostics/submodules.txt; then exit 1; fi
           build-system/GGApplyPatches.sh
           build-system/GGXcodeConfig.sh
+          grep -Fx 'build --define=gg_ios_sdk_26=1' build-system/GGXcode.bazelrc
           df -h /
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:

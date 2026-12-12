@@ -21,6 +21,7 @@ import AlertInputFieldComponent
 //   got a system alert "Unable to Verify Phone Number" (OK only) and `notSupported`.
 // - Before authorization the hint reads `unavailable`/`high` for every number, so it is only asked for once authorized.
 
+#if !GG_IOS_SDK_26
 private struct SimPlanStatusCheckReport {
     let verdict: String
     let details: [String]
@@ -251,15 +252,7 @@ private func presentSimPlanOtherNumberInput(context: AccountContext, present: @e
     present(controller)
 }
 
-func presentSimPlanStatusCheck(context: AccountContext, present: @escaping (ViewController) -> Void) {
-    guard #available(iOS 27.0, *) else {
-        present(AlertScreen(context: context, content: [
-            AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: "SIM Plan Check"))),
-            AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain("Needs iOS 27 or later. This iPhone runs iOS \(UIDevice.current.systemVersion)."))))
-        ], actions: [.init(title: "OK", type: .default)]))
-        return
-    }
-
+private func presentSimPlanStatusOptions(context: AccountContext, present: @escaping (ViewController) -> Void) {
     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
     |> deliverOnMainQueue).start(next: { peer in
         var accountNumber: String?
@@ -288,4 +281,21 @@ func presentSimPlanStatusCheck(context: AccountContext, present: @escaping (View
             actions: actions
         ))
     })
+}
+#endif
+
+func presentSimPlanStatusCheck(context: AccountContext, present: @escaping (ViewController) -> Void) {
+    #if GG_IOS_SDK_26
+    let message = "SIM Plan Check requires a build with the iOS 27 SDK or later."
+    #else
+    if #available(iOS 27.0, *) {
+        presentSimPlanStatusOptions(context: context, present: present)
+        return
+    }
+    let message = "Needs iOS 27 or later. This iPhone runs iOS \(UIDevice.current.systemVersion)."
+    #endif
+    present(AlertScreen(context: context, content: [
+        AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: "SIM Plan Check"))),
+        AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(message))))
+    ], actions: [.init(title: "OK", type: .default)]))
 }
