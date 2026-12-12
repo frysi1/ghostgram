@@ -1,13 +1,10 @@
 name: Pull requests to Telegram
 
-# Posts every new pull request to the Ghostgram chat and pins the post.
-#
-# pull_request_target is what gives pull requests from forks access to the bot token, so nothing here
-# may run code from the pull request: there is no checkout, and the title and the description only
-# ever pass through jq as data.
-
+# Same-repository PRs only. Enable automatic posts with TELEGRAM_PR_NOTIFICATIONS=true,
+# a TELEGRAM_CHAT_ID repository variable and the TELEGRAM_BOT_TOKEN secret.
+# A maintainer can preview or announce an external PR via workflow_dispatch.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened]
   workflow_dispatch:
     inputs:
@@ -26,21 +23,22 @@ permissions:
 
 jobs:
   announce:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      SEND: ${{ (github.event_name == 'workflow_dispatch' && !inputs.dry_run) || (github.event_name == 'pull_request' && vars.TELEGRAM_PR_NOTIFICATIONS == 'true') }}
     steps:
-      - name: Post to Telegram
+      - name: Prepare announcement
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: "-1003667190061"
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
         run: |
-          set -u
+          set -euo pipefail
           cd "$RUNNER_TEMP"
 
           number=$(jq -r '.pull_request.number // .inputs.pr' "$GITHUB_EVENT_PATH")
-          dry_run=$(jq -r '.inputs.dry_run // "false"' "$GITHUB_EVENT_PATH")
           [[ $number =~ ^[0-9]+$ ]] || { echo "Not a pull request number: $number"; exit 1; }
 
           gh api "repos/$GITHUB_REPOSITORY/pulls/$number" > pr.json
@@ -76,10 +74,21 @@ jobs:
                 reply_markup: { inline_keyboard: [[{ text: "Открыть на GitHub", url: $p.html_url }]] } }
           ' > message.json
 
-          if [[ $dry_run == true ]]; then
-            jq -r .text message.json
-            exit 0
+          if [[ $SEND != true ]]; then
+            jq -r .text message.json | sed 's/^/  | /'
           fi
+
+      - name: Send and pin the announcement
+        if: env.SEND == 'true'
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          : "${TELEGRAM_BOT_TOKEN:?Configure the TELEGRAM_BOT_TOKEN secret}"
+          : "${TELEGRAM_CHAT_ID:?Configure the TELEGRAM_CHAT_ID repository variable}"
 
           telegram() {
             curl -sS --retry 2 --max-time 30 -H 'Content-Type: application/json' -d "$2" \
