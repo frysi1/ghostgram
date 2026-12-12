@@ -12,9 +12,11 @@ run. The signed workflow below is separate.
 The default [xcode-27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
 runs on Apple Silicon. The workflow selects Xcode 27.1, verifies the macOS
 major version and keeps the project's Bazel 9.2.0 binary and SHA-256 check.
-Setting the Actions repository variable `GG_HOSTED_XCODE` to `26.6` selects
-`macos-26` for the experiment. Remove that variable to restore the pinned
-toolchain. Only the 26.6 path uses Make.py's Xcode override.
+Manual dispatch accepts `xcode=26.6` to use `macos-26` for the experiment.
+Only that path uses Make.py's Xcode override. Use `device_only=true` to
+retry the IPA after a successful simulator run. Only this unsigned device
+job applies the rules_apple patch for profile-free app and extension bundles.
+Normal signing still requires provisioning profiles.
 
 The SDK job probes Swift API availability on both platforms. SDK 26.5 lacks
 the iOS 27.1 reserved regions and the SIM authorization APIs. Builds against

@@ -1,11 +1,17 @@
 name: Ghostgram hosted iOS
-run-name: Ghostgram on Xcode ${{ vars.GG_HOSTED_XCODE || '27.1' }}
-# GitHub hosts the pinned toolchain under xcode-27. Set GG_HOSTED_XCODE=26.6
-# for a compatibility run with iOS SDK 26.5 on the macos-26 image.
+run-name: Ghostgram on Xcode ${{ inputs.xcode || '27.1' }}
+# Pushes use the pinned toolchain. Manual runs can select 26.6 via build.yml.
 env:
-  GG_XCODE: ${{ vars.GG_HOSTED_XCODE || '27.1' }}
+  GG_XCODE: ${{ inputs.xcode || '27.1' }}
 on:
   workflow_call:
+    inputs:
+      xcode:
+        type: string
+        default: '27.1'
+      device_only:
+        type: boolean
+        default: false
   push:
     branches: [build/xcode-26-compat]
     paths-ignore: [.github/workflows/pr-telegram.yml, docs/Ghostgram-CI.md]
@@ -14,7 +20,8 @@ permissions:
 
 jobs:
   sdk:
-    runs-on: &runner ${{ vars.GG_HOSTED_XCODE == '26.6' && 'macos-26' || 'xcode-27' }}
+    if: ${{ !inputs.device_only }}
+    runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
       - name: Select the stock Apple Silicon toolchain
@@ -85,6 +92,7 @@ jobs:
           retention-days: 7
 
   simulator:
+    if: ${{ !inputs.device_only }}
     runs-on: *runner
     timeout-minutes: 350
     steps: &build
@@ -113,6 +121,7 @@ jobs:
           git submodule update --init --recursive --depth 1 --jobs 6
           git submodule status --recursive > diagnostics/submodules.txt
           if grep -E '^[-+U]' diagnostics/submodules.txt; then exit 1; fi
+          if [[ "$GITHUB_JOB" == device ]]; then export GG_UNSIGNED_DEVICE=1; fi
           build-system/GGApplyPatches.sh
           build-system/GGXcodeConfig.sh
           if [[ "$GG_XCODE" == 26.6 ]]; then
@@ -185,6 +194,7 @@ jobs:
 
   device:
     needs: simulator
+    if: ${{ !cancelled() && (needs.simulator.result == 'success' || inputs.device_only) }}
     runs-on: *runner
     timeout-minutes: 350
     steps: *build

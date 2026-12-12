@@ -6,6 +6,16 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      xcode:
+        description: Hosted Xcode version
+        type: choice
+        options: ['27.1', '26.6']
+        default: '27.1'
+      device_only:
+        description: Retry the unsigned device package after a verified simulator build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +24,9 @@ jobs:
   hosted:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build/xcode-26-compat'
     uses: ./.github/workflows/hosted-ios.yml
+    with:
+      xcode: ${{ inputs.xcode || '27.1' }}
+      device_only: ${{ inputs.device_only || false }}
 
   checks:
     if: github.ref != 'refs/heads/build/xcode-26-compat'

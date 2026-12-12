@@ -23,3 +23,7 @@ apply_patch() {
 
 apply_patch build-system/bazel-rules/rules_apple rules_apple-strip-shell-env.patch
 apply_patch submodules/TgVoipWebrtc/tgcalls tgcalls-call-camera-masks.patch
+# Only an explicitly unsigned device package may omit both profile and signature.
+if [[ "${GG_UNSIGNED_DEVICE:-0}" == 1 ]]; then
+    apply_patch build-system/bazel-rules/rules_apple rules_apple-unsigned-device.patch
+fi
