@@ -41,6 +41,23 @@ final class ProfileMenusTests: XCTestCase {
         XCTAssertEqual(profileMuteButton(ProfileNotificationState(isMuted: true, isSoundEnabled: true)), .perform(.unmute))
     }
 
+    func test_profileAndWidgetUseInjectedMuteDurations() {
+        let state = ProfileNotificationState(isMuted: false, isSoundEnabled: true)
+        let intervals: [Int32] = [3600, 14400]
+        guard case let .menu(entries) = profileMuteButton(state, intervals: intervals) else {
+            return XCTFail("Expected mute menu")
+        }
+        XCTAssertEqual(entries.first, self.item(.muteFor, nil, submenu: [
+            self.item(.back, nil),
+            .separator,
+            self.item(.muteForInterval(3600), .muteFor(seconds: 3600)),
+            self.item(.muteForInterval(14400), .muteFor(seconds: 14400)),
+            self.item(.muteForCustom, .openCustomMute)
+        ]))
+        let widget = profileWidgetPageMenu(buttons: [.mute(isMuted: false)], notification: state, moreMenu: self.moreInput(), buttonOpensApp: false, canAddToGroup: false, muteIntervals: intervals)
+        XCTAssertEqual(widget.first, self.item(.mute, nil, submenu: entries))
+    }
+
     func test_muteMenu_unmuted_order() {
         let muteFor = self.item(.muteFor, nil, submenu: [
             self.item(.back, nil),
