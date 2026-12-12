@@ -1,109 +1,97 @@
-name: CI
+name: Ghostgram iOS
 
 on:
   push:
-    branches: [ master ]
-
+    branches: [main, stabilization/13.5]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    runs-on: macos-13
-
+  checks:
+    # Hosted macOS is sufficient for parsing, not for the pinned iOS build.
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: 'recursive'
-          fetch-depth: '0'
-
-      - name: Set active Xcode path
+          persist-credentials: false
+      - name: Record actual hosted Xcode inventory
         run: |
-          XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["xcode"]);')
-          sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
-
-      - name: Create canonical source directory
+          sw_vers
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app
+      - name: Check features, strings, build tools and shell syntax
         run: |
-          set -x
-          sudo mkdir -p /Users/Shared
-          cp -R $GITHUB_WORKSPACE /Users/Shared/
-          mv /Users/Shared/$(basename $GITHUB_WORKSPACE) /Users/Shared/telegram-ios
-
-      - name: Build the App
-        run: |
-          set -x
-
-          # source code paths are included in the final binary, so we need to make them stable across builds
-          SOURCE_DIR=/Users/Shared/telegram-ios
-
-          # use canonical bazel root
-          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
-
-          cd $SOURCE_DIR
-
-          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
-
-          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["app"]);')
-          export COMMIT_COUNT=$(git rev-list --count HEAD)
-          export COMMIT_COUNT="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
-          export BUILD_NUMBER="$COMMIT_COUNT"
-          echo "BUILD_NUMBER=$(echo $BUILD_NUMBER)" >> $GITHUB_ENV
-          echo "APP_VERSION=$(echo $APP_VERSION)" >> $GITHUB_ENV
-
-          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
-          python3 -u build-system/Make/Make.py \
-            --bazelUserRoot="$BAZEL_USER_ROOT" \
-            build \
-            --configurationPath="build-system/appstore-configuration.json" \
-            --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration=release_arm64 \
-            --buildNumber="$BUILD_NUMBER"
-
-          # collect ipa
-          OUTPUT_PATH="build/artifacts"
-          rm -rf "$OUTPUT_PATH"
-          mkdir -p "$OUTPUT_PATH"
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
-            cp "$f" $OUTPUT_PATH/
+          python3 build-system/GGChecks.py
+          python3 build-system/Make/PostboxImportCheck.py
+          python3 build-system/Make/QuickJSImportCheck.py
+          python3 Ghostgram/Strings/check.py --strict
+          python3 -m unittest discover -s Ghostgram/Strings/tests
+          python3 -m unittest discover -s build-system/Make/tests
+          for script in build-system/GG*.sh Ghostgram/Features/Vless/Core/*.sh; do
+            bash -n "$script"
           done
-
-          # collect dsym
-          mkdir -p build/DSYMs
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/*.dSYM; do
-            cp -R "$f" build/DSYMs/
-          done
-          zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null
-
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
+      - name: Check both patches on a clean and an already patched checkout
+        run: |
+          git submodule update --init --depth 1 --jobs 2 build-system/bazel-rules/rules_apple submodules/TgVoipWebrtc/tgcalls
+          build-system/GGApplyPatches.sh
+          build-system/GGApplyPatches.sh
+      - name: Require an explicitly configured Apple Silicon runner for manual builds
+        if: github.event_name == 'workflow_dispatch'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: build-${{ env.BUILD_NUMBER }}
-          release_name: Telegram ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          body: |
-            An unsigned build of Telegram for iOS ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          draft: false
-          prerelease: false
+          RUNNER_LABEL: ${{ vars.GG_MACOS_RUNNER }}
+        run: |
+          if [ -z "$RUNNER_LABEL" ]; then
+            echo "::error::Set GG_MACOS_RUNNER to the custom label of a registered ephemeral macOS runner. See docs/Ghostgram-CI.md."
+            exit 1
+          fi
 
-      - name: Upload Release IPA
-        id: upload-release-ipa 
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  build:
+    needs: checks
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stabilization/13.5')
+    environment: ghostgram-ios
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.GG_MACOS_RUNNER }}"]
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa
-          asset_name: Telegram.ipa
-          asset_content_type: application/zip
-
-      - name: Upload Release DSYM
-        id: upload-release-dsym 
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify selected macOS, Xcode, SDKs and submodule revisions
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = "$(python3 -c 'import json; print(json.load(open("versions.json"))["macos"])')"
+          test "${DEVELOPER_DIR:-$(xcode-select -p)}" = "$(xcode-select -p)"
+          xcodebuild -version
+          test "$(xcodebuild -version | awk 'NR == 1 {print $2}')" = "$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          printf '#include <metal_stdlib>\n' > "$RUNNER_TEMP/check.metal"
+          xcrun --sdk iphoneos metal -c "$RUNNER_TEMP/check.metal" -o "$RUNNER_TEMP/check.air"
+          git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
+          if grep -E '^[-+U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+          build-system/GGApplyPatches.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.DSYMs.zip
-          asset_name: Telegram.DSYMs.zip
-          asset_content_type: application/zip
+          go-version-file: Ghostgram/Features/Vless/Core/go/go.mod
+          cache: false
+      - name: Build Xray and Ghostgram
+        env:
+          GG_CONFIG_JSON: ${{ secrets.GG_CONFIG_JSON }}
+          GG_P12_PASSWORD: ${{ secrets.GG_P12_PASSWORD }}
+          GG_MODE: ${{ vars.GG_BUILD_MODE || 'release' }}
+          GG_OFFSET: ${{ vars.GG_BUILD_OFFSET || '0' }}
+        run: build-system/GGCI.sh
+      - name: Upload signed IPA
+        if: vars.GG_BUILD_MODE != 'simulator'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ghostgram-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build-output/ipa/Ghostgram.ipa
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
