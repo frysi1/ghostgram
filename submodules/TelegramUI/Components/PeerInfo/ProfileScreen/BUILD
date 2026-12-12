@@ -55,6 +55,7 @@ swift_library(
         ":ProfileScreenBundle",
     ],
     deps = [
+        "//Ghostgram/Features/Shared:GGFeaturesShared",
         "//submodules/AccountContext",
         "//submodules/AccountUtils",
         "//submodules/CallListUI",

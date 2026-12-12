@@ -82,6 +82,24 @@ final class CoreListChatHistoryStaleUpdateTests: XCTestCase {
         return nodes
     }
 
+    func testRepeatedInsertKeepsFirstRowAndResolvesUpdateByIdentity() throws {
+        let backend = self.makeBackend()
+        let first = ApplyingItem()
+        let repeated = ApplyingItem()
+        let other = ApplyingItem()
+        self.transaction(backend, insert: [(0, 1, first), (1, 1, repeated), (2, 2, other)], setsSize: true)
+        backend.view.layoutIfNeeded()
+        XCTAssertNotNil(first.node)
+        XCTAssertNil(repeated.node)
+        XCTAssertNotNil(other.node)
+
+        let refreshed = ApplyingItem()
+        self.transaction(backend, update: [(2, 2, refreshed)])
+        backend.view.layoutIfNeeded()
+        XCTAssertEqual(refreshed.appliedUpdates, 1)
+        XCTAssertEqual(self.displayedNodes(backend).count, 2)
+    }
+
     func testAnUpdateSentWithAStaleIndexFromARowsApplyUpdatesThatRow() throws {
         let backend = self.makeBackend()
         // The chat, newest first: the poll (stable id 1) is the newest message.

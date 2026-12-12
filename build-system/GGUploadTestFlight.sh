@@ -10,7 +10,7 @@
 # Docs: GGREMAKE/TESTFLIGHT.md.
 
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 IPA="${1:-build-output/ipa/Ghostgram.ipa}"
 CONFIG="build-system/ghostgram-appstoreconnect.json"
@@ -26,7 +26,9 @@ ISSUER_ID="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[
 INFO="$(mktemp -d)"
 trap 'rm -rf "$INFO"' EXIT
 unzip -q -o "$IPA" 'Payload/*.app/Info.plist' -d "$INFO" || { echo "ERROR: $IPA is not an IPA." >&2; exit 1; }
-PLIST="$(ls "$INFO"/Payload/*.app/Info.plist | head -1)"
+plists=("$INFO"/Payload/*.app/Info.plist)
+[[ ${#plists[@]} == 1 && -f "${plists[0]}" ]] || { echo "Expected one app in IPA" >&2; exit 1; }
+PLIST="${plists[0]}"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"

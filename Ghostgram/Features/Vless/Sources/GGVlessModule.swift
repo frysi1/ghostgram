@@ -40,6 +40,11 @@ public enum GGVlessModule {
             GGVlessController.shared.attach(context: context)
         }, order: 0)
 
+        GGProxySettingsEntry.providers.register(GGProxySettingsEntry(
+            status: GGVlessController.shared.status |> deliverOnMainQueue |> map { GGVlessText.status($0) },
+            makeScreen: { ggVlessMakeServersController(context: $0) }
+        ))
+
         GGVlessLegacy.registerMigration()
 
         // Starts the core in the background if the VPN was on (nothing is loaded otherwise).

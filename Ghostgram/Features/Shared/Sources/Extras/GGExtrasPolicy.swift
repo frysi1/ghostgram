@@ -16,6 +16,10 @@ public enum GGExtrasPolicy {
         return [4 * 60 * 60, 8 * 60 * 60, 1 * 24 * 60 * 60]
     }
 
+    public static func muteIntervals(_ presets: [Int32]) -> [Int32] {
+        return GGMuteIntervals.merge(presets, extra: extraMuteIntervals)
+    }
+
     /// The notification service never adds «→ account» to a push.
     public static var hidesRecipientAccountInNotifications: Bool {
         return GGExtrasSettings.hideAccountInNotifications.value

@@ -17,8 +17,9 @@
 
 set -euo pipefail
 
-readonly HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
+readonly HERE SELF
 readonly GO_DIR="$HERE/go"
 readonly OUT_ROOT="$HERE/build"
 readonly NAME="GGXrayCore"
@@ -144,12 +145,12 @@ PLIST
     # Exactly the bridge's functions are exported, and nothing outside the framework may need it.
     local exported
     exported="$(xcrun nm -gU "$framework/$NAME" | awk '{print $3}' | grep '^_ggxc_' | sort | tr '\n' ' ')"
-    for symbol in $(sort "$work/exports.txt"); do
+    while IFS= read -r symbol; do
         case " $exported " in
             *" $symbol "*) ;;
             *) echo "error: $symbol is not exported by $NAME" >&2; exit 1 ;;
         esac
-    done
+    done < "$work/exports.txt"
 
     rm -f "$out/$NAME.framework.zip"
     (cd "$work" && ditto -c -k --sequesterRsrc --keepParent "$NAME.framework" "$out/$NAME.framework.zip")

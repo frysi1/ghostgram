@@ -217,19 +217,19 @@ private func entry(_ kind: ProfileMenuItemKind, _ action: ProfileAction?, destru
 
 /// The mute button (report I §2): a muted chat unmutes at once; an unmuted one opens the menu. A forum root always opens
 /// the menu, which then offers Unmute when muted (today's `PeerInfoScreenPerformButtonAction.swift:61-334`).
-public func profileMuteButton(_ state: ProfileNotificationState) -> ProfileMuteButtonResult {
+public func profileMuteButton(_ state: ProfileNotificationState, intervals: [Int32] = profileMuteIntervals) -> ProfileMuteButtonResult {
     if state.isMuted && !state.alwaysOpensMenu {
         return .perform(.unmute)
     }
-    return .menu(profileMuteMenu(state))
+    return .menu(profileMuteMenu(state, intervals: intervals))
 }
 
 /// One hour, eight hours, a day, a week.
-let profileMuteIntervals: [Int32] = [3600, 28800, 86400, 604800]
+public let profileMuteIntervals: [Int32] = [3600, 28800, 86400, 604800]
 
-func profileMuteMenu(_ state: ProfileNotificationState) -> [ProfileMenuEntry] {
+func profileMuteMenu(_ state: ProfileNotificationState, intervals: [Int32] = profileMuteIntervals) -> [ProfileMenuEntry] {
     var muteFor: [ProfileMenuEntry] = [entry(.back, nil), .separator]
-    for interval in profileMuteIntervals {
+    for interval in intervals {
         muteFor.append(entry(.muteForInterval(interval), .muteFor(seconds: interval)))
     }
     muteFor.append(entry(.muteForCustom, .openCustomMute))
@@ -457,14 +457,14 @@ public func profileChatPreviewMenu(peerId: Int64, isRecommended: Bool, isChannel
 /// what it hides from the header leads, then the bot's More menu, in its own order. Message, when the button opens the
 /// bot's app instead; Mute (the header's mute menu) or Unmute; Stop Bot while the header offers it (a blocked bot's
 /// button is Restart); Add to Group when the bot works with groups.
-public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: ProfileNotificationState, moreMenu: ProfileMoreMenuInput, buttonOpensApp: Bool, canAddToGroup: Bool) -> [ProfileMenuEntry] {
+public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: ProfileNotificationState, moreMenu: ProfileMoreMenuInput, buttonOpensApp: Bool, canAddToGroup: Bool, muteIntervals: [Int32] = profileMuteIntervals) -> [ProfileMenuEntry] {
     var hidden: [ProfileMenuEntry] = []
     if buttonOpensApp {
         hidden.append(entry(.message, .openChat))
     }
     for button in buttons {
         if case let .mute(isMuted) = button {
-            hidden.append(isMuted ? entry(.unmute, .unmute) : entry(.mute, nil, submenu: profileMuteMenu(notification)))
+            hidden.append(isMuted ? entry(.unmute, .unmute) : entry(.mute, nil, submenu: profileMuteMenu(notification, intervals: muteIntervals)))
         }
     }
     if buttons.contains(.stop) {

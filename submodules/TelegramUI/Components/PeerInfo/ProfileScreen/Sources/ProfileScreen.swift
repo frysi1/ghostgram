@@ -1,4 +1,5 @@
 import Foundation
+import GGFeaturesShared
 import MessageWidget
 import MessageWidgetStorage
 import UIKit
@@ -1333,7 +1334,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             gesture?.cancel()
             return
         }
-        let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false)
+        let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false, muteIntervals: GGExtrasPolicy.muteIntervals(profileMuteIntervals))
         let _ = self.menuPresenter.present(.single(entries), tip: nil, anchor: .barButton(sourceView), gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: {})
     }
 

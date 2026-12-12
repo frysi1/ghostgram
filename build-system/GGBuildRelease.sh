@@ -12,7 +12,7 @@
 # The build number must be higher than any build already uploaded for this version.
 
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 BUILD_NUMBER="${1:-}"
 [ -n "$BUILD_NUMBER" ] || { echo "usage: $0 <buildNumber> [extra Make.py args...]" >&2; exit 2; }

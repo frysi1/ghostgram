@@ -16,6 +16,7 @@ import WalletContext
 import WalletSendScreen
 import GGHooks // GHOST: peer info points
 import PeerInfoData
+import GGFeaturesShared
 
 extension PeerInfoScreenNode {
     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
@@ -114,7 +115,7 @@ extension PeerInfoScreenNode {
                         7 * 24 * 60 * 60
                     ]
                     
-                    for value in presetValues {
+                    for value in GGExtrasPolicy.muteIntervals(presetValues) {
                         subItems.append(.action(ContextMenuActionItem(text: muteForIntervalString(strings: strongSelf.presentationData.strings, value: value), icon: { _ in
                             return nil
                         }, action: { _, f in
