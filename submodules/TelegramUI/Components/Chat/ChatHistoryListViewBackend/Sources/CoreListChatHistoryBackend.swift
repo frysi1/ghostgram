@@ -1146,6 +1146,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // OLD array, so `arrivingBlockStableIds` cannot say where they fall without it.
         let previousEntryCount = self.entries.count
         // Where each update landed, for the resize anchor below.
+        var droppedRepeatedRows = false
         var updatedRowIndices: [(index: Int, resizeAnchor: ListViewItemResizeAnchor?)] = []
         if structurallyChanged {
             var updated = self.entries
@@ -1162,6 +1163,18 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 let entry = CoreListEntryItem(stableId: insert.stableId, stableVersion: stableVersion, listItem: insert.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
                 let clamped = min(max(insert.index, 0), updated.count)
                 updated.insert(entry, at: clamped)
+            }
+            // GHOST: 13.5 resolves stale updates by id, but an insert can still repeat
+            // an existing identity. Keep the first row before computing resize anchors.
+            if !insertIndicesAndItems.isEmpty {
+                var seen = Set<UInt64>()
+                seen.reserveCapacity(updated.count)
+                let count = updated.count
+                updated.removeAll { !seen.insert($0.stableId).inserted }
+                if updated.count != count {
+                    droppedRepeatedRows = true
+                    self.scrollHoldLog?("Dropped \(count - updated.count) repeated chat row identities")
+                }
             }
             // Updates: swap the ListViewItem under a new stable version so content refreshes.
             // The row is the one with the update's stable id. Its index can be stale: a caller that took it from
@@ -1446,7 +1459,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // to the row's layer directly would be read back as a CoreList track by
         // `capturePresentedPositionOffsets()` at the next pass, and a second message landing mid-slide
         // would resume against a displacement the model never issued.
-        if let arrivingStableIds = self.arrivingBlockStableIds(
+        if !droppedRepeatedRows, let arrivingStableIds = self.arrivingBlockStableIds(
             deleteIndices: deleteIndices,
             insertIndicesAndItems: insertIndicesAndItems,
             previousEntryCount: previousEntryCount,
