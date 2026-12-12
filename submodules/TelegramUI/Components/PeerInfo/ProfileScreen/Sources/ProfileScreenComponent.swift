@@ -1,4 +1,5 @@
 import Foundation
+import GGFeaturesShared
 import UIKit
 import Display
 import SwiftSignalKit
@@ -3850,7 +3851,7 @@ final class ProfileScreenComponent: Component {
             case .search:
                 action = .searchInChat
             case .mute:
-                switch profileMuteButton(snapshot.notification) {
+                switch profileMuteButton(snapshot.notification, intervals: GGExtrasPolicy.muteIntervals(profileMuteIntervals)) {
                 case let .perform(muteAction):
                     action = muteAction
                 case let .menu(entries):
