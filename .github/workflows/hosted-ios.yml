@@ -1,4 +1,9 @@
-name: Ghostgram Xcode 26.6 experiment
+name: Ghostgram hosted iOS
+run-name: Ghostgram on Xcode ${{ vars.GG_HOSTED_XCODE || '27.1' }}
+# GitHub hosts the pinned toolchain under xcode-27. Set GG_HOSTED_XCODE=26.6
+# for a compatibility run with iOS SDK 26.5 on the macos-26 image.
+env:
+  GG_XCODE: ${{ vars.GG_HOSTED_XCODE || '27.1' }}
 on:
   push:
     branches: [build/xcode-26-compat]
@@ -8,14 +13,18 @@ permissions:
 
 jobs:
   sdk:
-    runs-on: macos-26
+    runs-on: &runner ${{ vars.GG_HOSTED_XCODE == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
       - name: Select the stock Apple Silicon toolchain
         run: &select-xcode |
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          case "$GG_XCODE" in
+            26.6|27.1) ;;
+            *) echo "::error::Unsupported GG_HOSTED_XCODE"; exit 1 ;;
+          esac
+          sudo xcode-select -s "/Applications/Xcode_${GG_XCODE}.app/Contents/Developer"
           test "$(uname -m)" = arm64
-          test "$(xcodebuild -version | awk 'NR==1 {print $2}')" = 26.6
+          test "$(xcodebuild -version | awk 'NR==1 {print $2}')" = "$GG_XCODE"
           sw_vers
           xcodebuild -version
           xcrun swiftc --version
@@ -52,6 +61,7 @@ jobs:
             if [[ "$sdk" == iphonesimulator ]]; then target+=-simulator; fi
             xcrun --sdk "$sdk" swiftc -typecheck -target "$target" - <<< 'import UIKit; import CoreTelephony'
             if ! xcrun --sdk "$sdk" swiftc -typecheck -target "$target" "$RUNNER_TEMP/probe.swift" > "diagnostics/$sdk.log" 2>&1; then
+              if [[ "$GG_XCODE" != 26.6 ]]; then cat "diagnostics/$sdk.log"; exit 1; fi
               echo "::notice::Missing SDK declarations on $sdk. See compiler output below."
             fi
             cat "diagnostics/$sdk.log"
@@ -74,7 +84,7 @@ jobs:
           retention-days: 7
 
   simulator:
-    runs-on: macos-26
+    runs-on: *runner
     timeout-minutes: 350
     steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -84,6 +94,19 @@ jobs:
         run: *select-xcode
       - name: Compile a Metal shader
         run: *metal
+      - name: Verify the project Bazel binary and host
+        run: |
+          PYTHONPATH=build-system/Make python3 - <<'PY'
+          import json, os, platform, subprocess
+          from BazelLocation import locate_bazel
+          with open('versions.json') as f:
+              versions = json.load(f)
+          if os.environ["GG_XCODE"] != "26.6":
+              assert versions["macos"] == platform.mac_ver()[0].split(".")[0]
+              assert versions["xcode"] == os.environ["GG_XCODE"]
+          bazel = locate_bazel(os.getcwd(), None, None)
+          subprocess.run([bazel, "--version"], check=True)
+          PY
       - name: Resolve exact submodules and apply patches
         run: |
           git submodule update --init --recursive --depth 1 --jobs 6
@@ -91,7 +114,9 @@ jobs:
           if grep -E '^[-+U]' diagnostics/submodules.txt; then exit 1; fi
           build-system/GGApplyPatches.sh
           build-system/GGXcodeConfig.sh
-          grep -Fx 'build --define=gg_ios_sdk_26=1' build-system/GGXcode.bazelrc
+          if [[ "$GG_XCODE" == 26.6 ]]; then
+            grep -Fx 'build --define=gg_ios_sdk_26=1' build-system/GGXcode.bazelrc
+          fi
           df -h /
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -119,7 +144,9 @@ jobs:
             echo 'build --features=disable_legacy_signing' >> build-system/GGXcode.bazelrc
           fi
           df -h /
-          python3 -u build-system/Make/Make.py --overrideXcodeVersion build \
+          make_cmd=(python3 -u build-system/Make/Make.py)
+          if [[ "$GG_XCODE" == 26.6 ]]; then make_cmd+=(--overrideXcodeVersion); fi
+          "${make_cmd[@]}" build \
             --configurationPath build-system/ghostgram-configuration.json \
             --xcodeManagedCodesigning --buildNumber "$GITHUB_RUN_NUMBER" \
             --configuration "$configuration" 2>&1 | tee "diagnostics/$GITHUB_JOB.log"
@@ -157,6 +184,6 @@ jobs:
 
   device:
     needs: simulator
-    runs-on: macos-26
+    runs-on: *runner
     timeout-minutes: 350
     steps: *build
