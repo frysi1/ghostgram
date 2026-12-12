@@ -1,12 +1,44 @@
 # Ghostgram iOS 13.5 from GitHub Actions
 
-The rollback commit is `3d21282cdfde03d8f0abf18cb98a35954b87b256`. Keep the stock
-`versions.json` pins. The hosted `macos-26` job inventories Xcode, parses Swift,
-checks feature registration, strings, build tooling and both submodule patches.
-It does not build the app. Pushes to main and stabilization/13.5 and PRs to main
-run only this job. No runner label is assumed to provide Xcode 27.1.
+The rollback commit is `3d21282cdfde03d8f0abf18cb98a35954b87b256`.
 
-## One-time setup
+## Hosted builds from an iPhone
+
+In Safari open [Actions → CI](https://github.com/frysi1/ghostgram/actions/workflows/build.yml),
+tap **Run workflow** and select **build/xcode-26-compat**. The workflow at that
+ref calls `hosted-ios.yml`. You can also use **Re-run all jobs** on a hosted
+run. The signed workflow below is separate.
+
+The default [xcode-27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+runs on Apple Silicon. The workflow selects Xcode 27.1, verifies the macOS
+major version and keeps the project's Bazel 9.2.0 binary and SHA-256 check.
+Setting the Actions repository variable `GG_HOSTED_XCODE` to `26.6` selects
+`macos-26` for the experiment. Remove that variable to restore the pinned
+toolchain. Only the 26.6 path uses Make.py's Xcode override.
+
+The SDK job probes Swift API availability on both platforms. SDK 26.5 lacks
+the iOS 27.1 reserved regions and the SIM authorization APIs. Builds against
+that SDK use the existing layout fallback and screen broadcast extension.
+The internal SIM diagnostic explains which SDK is needed. The simulator
+build compiles Xray and the full `Telegram/Telegram` target. A successful
+simulator package unlocks a fresh device job for an unsigned debug IPA.
+Diagnostic files are retained for seven days. Only `Ghostgram-simulator`
+and `Ghostgram-device` artifacts contain application packages.
+
+Hosted jobs use no signing secrets. Their test configuration has no usable
+Telegram API credentials and cannot authenticate users. The simulator
+archive is for arm64 simulators. An unsigned IPA needs provisioning and
+signing before installation on an iPhone.
+
+## Pull request announcements
+
+The default is a preview. Automatic posting requires a same-repository PR,
+`TELEGRAM_PR_NOTIFICATIONS=true`, a `TELEGRAM_CHAT_ID` repository variable
+and a `TELEGRAM_BOT_TOKEN` secret. Maintainers can preview a PR by number
+using the notification workflow with **dry_run** enabled. A change to this
+branch alone cannot replace the default branch's event trigger.
+
+## Optional signed builds on a private runner
 
 1. Enable Actions on your fork. Use a disposable Apple Silicon Mac (for example
    a dedicated MacStadium Mac running an isolated macOS VM) with macOS 27,
@@ -38,7 +70,7 @@ run only this job. No runner label is assumed to provide Xcode 27.1.
    Optional decimal `GG_BUILD_OFFSET` is added to the workflow run number.
    A rerun reuses the number. Start a new run for a new build.
 
-## Run from an iPhone
+## Start a signed build from an iPhone
 
 In Safari open the fork's Actions tab, select the build workflow, tap **Run
 workflow**, select **stabilization/13.5** and review the commit before approving

@@ -5,9 +5,10 @@ run-name: Ghostgram on Xcode ${{ vars.GG_HOSTED_XCODE || '27.1' }}
 env:
   GG_XCODE: ${{ vars.GG_HOSTED_XCODE || '27.1' }}
 on:
+  workflow_call:
   push:
     branches: [build/xcode-26-compat]
-    paths-ignore: [.github/workflows/pr-telegram.yml]
+    paths-ignore: [.github/workflows/pr-telegram.yml, docs/Ghostgram-CI.md]
 permissions:
   contents: read
 
