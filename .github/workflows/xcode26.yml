@@ -1,0 +1,93 @@
+name: Ghostgram Xcode 26.6 experiment
+on:
+  push:
+    branches: [build/xcode-26-compat]
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Select the stock Apple Silicon toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | awk 'NR==1 {print $2}')" = 26.6
+          sw_vers
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version
+          df -h /
+          mkdir -p diagnostics
+          printf '#include <metal_stdlib>\n' > "$RUNNER_TEMP/probe.metal"
+          xcrun --sdk iphonesimulator metal -c "$RUNNER_TEMP/probe.metal" -o "$RUNNER_TEMP/probe.air"
+      - name: Check SDK declarations separately from runtime availability
+        run: |
+          cat > "$RUNNER_TEMP/probe.swift" <<'SWIFT'
+          import UIKit
+          import CoreTelephony
+          @MainActor func inspect(_ view: UIView) {
+              if #available(iOS 27.1, *) {
+                  _ = view.reservedRegions(kind: .division)
+                  _ = view.reservedRegions(kind: .occlusion)
+              }
+          }
+          SWIFT
+          if ! xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios15.0-simulator "$RUNNER_TEMP/probe.swift" > diagnostics/sdk.log 2>&1; then
+            cat diagnostics/sdk.log
+          fi
+      - name: Resolve exact submodules and apply patches
+        run: |
+          git submodule update --init --recursive --depth 1 --jobs 6
+          git submodule status --recursive > diagnostics/submodules.txt
+          if grep -E '^[-+U]' diagnostics/submodules.txt; then exit 1; fi
+          build-system/GGApplyPatches.sh
+          build-system/GGXcodeConfig.sh
+          df -h /
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: Ghostgram/Features/Vless/Core/go/go.mod
+          cache: false
+      - name: Compile Xray for device and simulator
+        run: Ghostgram/Features/Vless/Core/build-core.sh --simulator
+      - name: Build Telegram/Telegram for the arm64 simulator
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json
+          with open('build-system/ghostgram-configuration.example.json') as f:
+              config = json.load(f)
+          config.update(api_id="0", api_hash="0" * 32, team_id="0000000000")
+          with open("build-system/ghostgram-configuration.json", "w") as f:
+              json.dump(config, f)
+          PY
+          echo 'build --//Telegram:disableProvisioningProfiles' >> build-system/GGXcode.bazelrc
+          echo 'build --jobs=4' >> build-system/GGXcode.bazelrc
+          df -h /
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion build \
+            --configurationPath build-system/ghostgram-configuration.json \
+            --xcodeManagedCodesigning --buildNumber "$GITHUB_RUN_NUMBER" \
+            --configuration debug_sim_arm64 2>&1 | tee diagnostics/simulator.log
+          test -s bazel-bin/Telegram/Telegram.ipa
+          cp bazel-bin/Telegram/Telegram.ipa Ghostgram-simulator.zip
+          unzip -Z1 Ghostgram-simulator.zip | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Ghostgram-simulator
+          path: Ghostgram-simulator.zip
+          if-no-files-found: error
+      - if: always()
+        run: df -h /
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: diagnostics-${{ github.run_attempt }}
+          path: diagnostics/
+          retention-days: 7
