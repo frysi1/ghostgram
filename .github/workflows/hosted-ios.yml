@@ -40,6 +40,19 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           df -h /
           mkdir -p diagnostics
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check startup storage and lifecycle regressions
+        run: |
+          swiftc -warnings-as-errors Ghostgram/GGHooks/TelegramUI/GGLaunchStorage.swift build-system/Tests/GGLaunchStorageTests.swift -o "$RUNNER_TEMP/launch-tests"
+          "$RUNNER_TEMP/launch-tests"
+          python3 -m unittest discover -s build-system/Make/tests -p test_ghostgram_launch.py
+          for sdk in iphonesimulator iphoneos; do
+            target=arm64-apple-ios15.0
+            if [[ "$sdk" == iphonesimulator ]]; then target+=-simulator; fi
+            xcrun --sdk "$sdk" swiftc -warnings-as-errors -typecheck -target "$target" Ghostgram/GGHooks/TelegramUI/GGLaunch{Storage,Diagnostics}.swift
+          done
       - name: Check declarations in both iOS SDKs
         run: |
           cat > "$RUNNER_TEMP/probe.swift" <<'SWIFT'
@@ -167,6 +180,8 @@ jobs:
           unzip -Z1 "$ipa" | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
           unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/app.plist"
           platform=$(plutil -extract DTPlatformName raw "$RUNNER_TEMP/app.plist")
+          plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/app.plist"
+          plutil -extract CFBundleVersion raw "$RUNNER_TEMP/app.plist"
           mkdir -p packages
           if [[ "$GITHUB_JOB" == device ]]; then
             test "$platform" = iphoneos
@@ -183,6 +198,9 @@ jobs:
           path: packages/
           if-no-files-found: error
           compression-level: 0
+      - name: Verify startup on a fresh simulator without App Group access
+        if: github.job == 'simulator'
+        run: build-system/GGLaunchSmoke.sh
       - if: always()
         run: df -h /
       - if: always()
@@ -193,8 +211,9 @@ jobs:
           retention-days: 7
 
   device:
-    needs: simulator
-    if: ${{ !cancelled() && (needs.simulator.result == 'success' || inputs.device_only) }}
+    # Both builds test the same commit independently. Keep the IPA if the simulator cannot boot.
+    needs: sdk
+    if: ${{ !cancelled() && (needs.sdk.result == 'success' || inputs.device_only) }}
     runs-on: *runner
     timeout-minutes: 350
     steps: *build

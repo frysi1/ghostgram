@@ -1,0 +1,67 @@
+#!/bin/bash
+# Run only against a fresh simulator owned by this job, never a developer's existing app.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bundle=org.ghostgram.app
+work=$(mktemp -d)
+udid=""
+stream_pid=""
+finish() {
+    if [[ -n "$stream_pid" ]]; then kill "$stream_pid" 2>/dev/null || true; fi
+    if [[ -n "$udid" ]]; then
+        xcrun simctl shutdown "$udid" || true
+        xcrun simctl delete "$udid" || true
+    fi
+    rm -rf "$work"
+}
+trap finish EXIT
+mkdir -p diagnostics
+unzip -q bazel-bin/Telegram/Telegram.ipa 'Payload/*' -d "$work"
+xcrun simctl list -j > "$work/simulators.json"
+python3 - "$work/simulators.json" > "$work/target" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    inventory = json.load(f)
+runtimes = [r for r in inventory['runtimes'] if r['isAvailable'] and r['name'].startswith('iOS ')]
+if not runtimes:
+    sys.exit('No installed iOS simulator runtime')
+runtime = max(runtimes, key=lambda r: tuple(map(int, r['version'].split('.'))))
+phones = [t for t in runtime.get('supportedDeviceTypes', inventory['devicetypes']) if t['name'].startswith('iPhone')]
+device = min(phones, key=lambda t: {'iPhone 16 Pro Max': 0, 'iPhone 17': 1}.get(t['name'], 2))
+print(device['identifier'], runtime['identifier'])
+PY
+read -r device runtime < "$work/target"
+echo "Booting $device on $runtime"
+udid=$(xcrun simctl create "Ghostgram Launch $GITHUB_RUN_ID" "$device" "$runtime")
+xcrun simctl bootstatus "$udid" -b
+xcrun simctl install "$udid" "$work/Payload/Ghostgram.app"
+data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+private="$data/Library/Application Support/GhostgramPrivate"
+mkdir -p "$(dirname "$private")"
+test ! -e "$private"
+predicate='subsystem == "org.ghostgram.app" AND category == "Startup"'
+xcrun simctl spawn "$udid" log stream --style compact --predicate "$predicate" > diagnostics/startup.log &
+stream_pid=$!
+sleep 2
+# Make creation of the private directory fail before the logger can be installed.
+touch "$private"
+xcrun simctl launch "$udid" "$bundle" --gg-test-no-app-group
+sleep 8
+xcrun simctl io "$udid" screenshot diagnostics/storage-error.png
+xcrun simctl terminate "$udid" "$bundle"
+rm "$private"
+# Exercise the exact same application and signing context with a writable sandbox.
+xcrun simctl launch "$udid" "$bundle" --gg-test-no-app-group
+sleep 25
+xcrun simctl io "$udid" screenshot diagnostics/private-start.png
+xcrun simctl terminate "$udid" "$bundle"
+sleep 2
+kill "$stream_pid" 2>/dev/null || true
+wait "$stream_pid" || true
+stream_pid=""
+cat diagnostics/startup.log
+test -d "$private/telegram-data/logs/app-logs"
+test -d "$private/telegram-data/accounts-metadata"
+for stage in storage.directory-failed scene.failure-visible storage.group-unavailable.using-private logger.pending logger.ready keychain.private.accessible passcode.configured ghostgram.ready storage.write-test-passed account-manager.ready shared-context.ready window.visible interface.authorization-presented; do
+    grep -Fq "$stage" diagnostics/startup.log || { echo "Missing startup event $stage"; exit 1; }
+done

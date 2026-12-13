@@ -22,14 +22,14 @@ permissions:
 
 jobs:
   hosted:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build/xcode-26-compat'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/build/xcode-26-compat' || github.ref == 'refs/heads/fix/black-screen')
     uses: ./.github/workflows/hosted-ios.yml
     with:
       xcode: ${{ inputs.xcode || '27.1' }}
       device_only: ${{ inputs.device_only || false }}
 
   checks:
-    if: github.ref != 'refs/heads/build/xcode-26-compat'
+    if: github.ref != 'refs/heads/build/xcode-26-compat' && github.ref != 'refs/heads/fix/black-screen'
     # Inventory and regression tests for main, stabilization and PRs.
     runs-on: macos-26
     timeout-minutes: 30
