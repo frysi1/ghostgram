@@ -24,6 +24,9 @@ jobs:
     runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Select the stock Apple Silicon toolchain
         run: &select-xcode |
           case "$GG_XCODE" in
@@ -40,9 +43,6 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           df -h /
           mkdir -p diagnostics
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
       - name: Check startup storage and lifecycle regressions
         run: |
           swiftc -warnings-as-errors Ghostgram/GGHooks/TelegramUI/GGLaunchStorage.swift build-system/Tests/GGLaunchStorageTests.swift -o "$RUNNER_TEMP/launch-tests"
