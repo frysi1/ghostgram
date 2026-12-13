@@ -300,17 +300,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
     
+    private(set) var launchFailed = false
+    private var sharedContainerIdentifier: String?
+
+    private func failLaunch(_ failure: GGLaunchDiagnostics.Failure) -> Bool {
+        self.launchFailed = true
+        self.window?.rootViewController = GGLaunchDiagnostics.failureController(failure)
+        GGLaunchDiagnostics.event("launch.failure-controller-installed", type: .error)
+        // Allow the application scene to attach and show the error.
+        return true
+    }
+
     private var urlSessions: [URLSession] = []
     private func urlSession(identifier: String) -> URLSession {
         if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
             return existingSession
         }
         
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
-
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
-        configuration.sharedContainerIdentifier = appGroupName
+        configuration.sharedContainerIdentifier = self.sharedContainerIdentifier
         configuration.isDiscretionary = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.urlSessions.append(session)
@@ -342,6 +350,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        GGLaunchDiagnostics.event("launch.begin")
         precondition(!testIsLaunched)
         testIsLaunched = true
         CrashReportCollector.shared.start()
@@ -443,6 +452,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         self.window = window
         self.nativeWindow = window
+        GGLaunchDiagnostics.event("window.host-created")
         
         hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)
         // On the first start after an update, compile the pipelines that would otherwise stall their first use.
@@ -561,19 +571,91 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
-            BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
-        })
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-        
+        guard let baseAppBundleId = Bundle.main.bundleIdentifier, !baseAppBundleId.isEmpty else {
+            GGLaunchDiagnostics.event("identity.missing-bundle-id", type: .error)
+            return self.failLaunch(.identity)
+        }
+        if baseAppBundleId == "org.ghostgram.app" {
+            GGLaunchDiagnostics.event("identity.original-bundle")
+        } else {
+            GGLaunchDiagnostics.event("identity.alternate-bundle")
+        }
+        if Logger.sharedIfInitialized == nil {
+            GGLaunchDiagnostics.event("logger.pending")
+        }
+        let storage: GGLaunchStorage
+        do {
+            storage = try GGLaunchStorage.resolve(bundleIdentifier: baseAppBundleId, groupURL: { identifier in
+                #if targetEnvironment(simulator)
+                // CoreSimulator can resolve groups that an iPhone would reject.
+                if CommandLine.arguments.contains("--gg-test-no-app-group") {
+                    return nil
+                }
+                #endif
+                return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+            }, applicationSupport: {
+                return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            })
+        } catch {
+            GGLaunchDiagnostics.event("storage.resolution-failed", type: .error)
+            return self.failLaunch(.storage)
+        }
+        self.sharedContainerIdentifier = storage.sharedIdentifier
+        let isPrivate = storage.sharedIdentifier == nil
+        if isPrivate {
+            GGLaunchDiagnostics.event("storage.group-unavailable.using-private", type: .error)
+        } else {
+            GGLaunchDiagnostics.event("storage.shared")
+        }
+        let appGroupUrl = storage.baseURL
+        let isUITest = CommandLine.arguments.contains("--ui-test")
+        let rootPath: String
+        if isUITest {
+            let testDataPath = appGroupUrl.path + "/telegram-ui-tests-data"
+            let _ = try? FileManager.default.removeItem(atPath: testDataPath)
+            rootPath = rootPathForBasePath(testDataPath)
+        } else {
+            rootPath = rootPathForBasePath(appGroupUrl.path)
+        }
+        do {
+            try storage.prepare(rootPath: rootPath)
+        } catch {
+            GGLaunchDiagnostics.event("storage.directory-failed", type: .error)
+            return self.failLaunch(.storage)
+        }
+        GGLaunchDiagnostics.event("storage.ready")
+        Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: rootPath + "/logs/app-logs"))
+        GGLaunchDiagnostics.event("logger.ready")
+
+        let privateGroup = BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+        if !GGLaunchDiagnostics.checkPrivateKeychain(privateGroup) && isPrivate {
+            return self.failLaunch(.keychain)
+        }
+        do {
+            try PasscodeEnvironment.shared.configure(PasscodeConfiguration(
+                appGroupIdentifier: "group.\(baseAppBundleId)",
+                processRole: .mainApp,
+                biometricKeychainService: walletBiometricKeychainService,
+                usePrivateContainer: isPrivate
+            ), privateAccessGroup: {
+                // Retry a transiently inaccessible keychain after the device unlocks.
+                return privateGroup ?? BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+            })
+        } catch {
+            GGLaunchDiagnostics.event("passcode.configuration-failed", type: .error)
+            return self.failLaunch(.passcode)
+        }
+        GGLaunchDiagnostics.event("passcode.configured")
+
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
         let signatureDict = BuildConfigExtra.signatureDict()
         
         let apiId: Int32 = buildConfig.apiId
         let apiHash: String = buildConfig.apiHash
+        if apiId == 0 || apiHash.isEmpty {
+            GGLaunchDiagnostics.event("configuration.api-credentials-missing", type: .error)
+        }
         let languagesCategory = "ios"
         
         let autolockDeadine: Signal<Int32?, NoError>
@@ -689,13 +771,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             networkEngineFactory: RustNetworkEngineFactory()
         )
         
-        guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
-            return true
-        }
-        // GHOST: Ghostgram core and feature modules, before the AccountManager and the accounts (FOUNDATION_SPEC §2)
-        ggApplicationDidLaunch(appGroupPath: appGroupUrl.path)
-        
+        GGLaunchDiagnostics.event("network.arguments-ready")
+        ggApplicationDidLaunch(appGroupPath: appGroupUrl.path, usesPrivateContainer: isPrivate)
+        GGLaunchDiagnostics.event("ghostgram.ready")
+
         var isDebugConfiguration = false
         #if DEBUG
         isDebugConfiguration = true
@@ -711,25 +790,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             LoggingSettings.defaultSettings = LoggingSettings(logToFile: false, logToConsole: false, redactSensitiveData: true)
         }
         
-        let isUITest = CommandLine.arguments.contains("--ui-test")
-
-        let rootPath: String
-        if isUITest {
-            let testDataPath = appGroupUrl.path + "/telegram-ui-tests-data"
-            let _ = try? FileManager.default.removeItem(atPath: testDataPath)
-            rootPath = rootPathForBasePath(testDataPath)
-        } else {
-            rootPath = rootPathForBasePath(appGroupUrl.path)
-        }
-        if !isUITest {
+        if !isUITest && !isPrivate {
             performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
         }
-        
+        GGLaunchDiagnostics.event("database.preparing-key")
         let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
         let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
         
         TempBox.initializeShared(basePath: rootPath, processType: "app", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
         
+        GGLaunchDiagnostics.event("storage.temp-ready")
         let writeAbilityTestFile = TempBox.shared.tempFile(fileName: "test.bin")
         var writeAbilityTestSuccess = true
         if let testFile = ManagedFile(queue: nil, path: writeAbilityTestFile.path, mode: .readwrite) {
@@ -755,15 +825,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         if !writeAbilityTestSuccess {
-            let alertController = UIAlertController(title: nil, message: "The device does not have sufficient free space.", preferredStyle: .alert)
-            alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
-                preconditionFailure()
-            }))
-            self.mainWindow?.presentNative(alertController)
-            
-            return true
+            GGLaunchDiagnostics.event("storage.write-test-failed", type: .error)
+            return self.failLaunch(.write)
         }
-        
+        GGLaunchDiagnostics.event("storage.write-test-passed")
+
         let legacyLogs: [String] = [
             "broadcast-logs",
             "siri-logs",
@@ -775,10 +841,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             let _ = try? FileManager.default.removeItem(atPath: "\(rootPath)/\(item)")
         }
         
-        let logsPath = rootPath + "/logs/app-logs"
-        let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
-        Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: logsPath))
-
         setManagedAudioSessionLogger({ s in
             Logger.shared.log("ManagedAudioSession", s)
             Logger.shared.shortLog("ManagedAudioSession", s)
@@ -1044,10 +1106,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }, chatReadsHeld: self.chatReadHold.isHeld)
         
+        GGLaunchDiagnostics.event("account-manager.begin")
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
             try resetWalletLocalSecrets()
         })
         self.accountManager = accountManager
+        GGLaunchDiagnostics.event("account-manager.ready")
         // GHOST: Ghostgram's own requests follow the user's SOCKS5 proxy (GGNetwork, W1-1 bridge)
         ggCoreAttachProxySettings(accountManager: accountManager)
 
@@ -1117,6 +1181,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         |> mapToSignal { [self] accountManager, initialPresentationDataAndSettings -> Signal<(SharedApplicationContext, LoggingSettings), NoError> in
             self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
             
+            GGLaunchDiagnostics.event("presentation.settings-ready")
             let legacyBasePath = appGroupUrl.path
             
             let presentationDataPromise = Promise<PresentationData>()
@@ -1317,6 +1382,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         self.sharedContextPromise.set(sharedContextSignal
         |> mapToSignal { sharedApplicationContext, loggingSettings -> Signal<SharedApplicationContext, NoError> in
+            GGLaunchDiagnostics.event("shared-context.ready")
             Logger.shared.logToFile = loggingSettings.logToFile
             Logger.shared.logToConsole = loggingSettings.logToConsole
             Logger.shared.redactSensitiveData = loggingSettings.redactSensitiveData
@@ -1505,6 +1571,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
+                    GGLaunchDiagnostics.event("interface.account-root-installed")
                     
                     #if DEBUG
                     if firstTime {
@@ -1603,6 +1670,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 |> deliverOnMainQueue).start(next: { _ in
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
+                    GGLaunchDiagnostics.event("interface.authorization-presented")
                 }))
             } else {
                 authContextReadyDisposable.set(nil)
@@ -1860,9 +1928,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         })
                 
+        GGLaunchDiagnostics.event("launch.setup-complete")
         return true
     }
-    
+
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
         // Only the application-role scene owns the app's window and drives app-wide life-cycle
@@ -1877,6 +1946,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     func attach(scene: UIWindowScene, connectionOptions: UIScene.ConnectionOptions) {
         self.statusBarHost?.scene = scene
         self.window?.windowScene = scene
+        GGLaunchDiagnostics.event("scene.attached")
+        if self.launchFailed {
+            self.window?.makeKeyAndVisible()
+            GGLaunchDiagnostics.event("scene.failure-visible", type: .error)
+            return
+        }
 
         // UIKit registers a window's root view controller as that window's rotation client inside
         // -[UIWindow setRootViewController:], and only if the window already belongs to a scene. This
@@ -1900,6 +1975,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+        GGLaunchDiagnostics.event("window.visible")
 
         for context in connectionOptions.urlContexts {
             let url = context.url
@@ -2269,19 +2345,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func applicationWillTerminate(_ application: UIApplication) {
-        Logger.shared.log("App \(self.episodeId)", "terminating")
+        guard let logger = Logger.sharedIfInitialized else {
+            GGLaunchDiagnostics.event("termination.before-logger", type: .error)
+            return
+        }
+        GGLaunchDiagnostics.event("termination.begin")
+        logger.log("App \(self.episodeId)", "terminating")
     }
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
+        Logger.sharedIfInitialized?.log("App \(self.episodeId)", "registered for remote notifications")
         self.notificationTokenPromise.set(.single(deviceToken))
     }
     
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
+        Logger.sharedIfInitialized?.log("App \(self.episodeId)", "remote notification registration failed")
     }
     
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard !self.launchFailed, Logger.sharedIfInitialized != nil else {
+            completionHandler(.failed)
+            return
+        }
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
@@ -3491,7 +3576,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
-        Logger.shared.log("App \(self.episodeId)", "handleEventsForBackgroundURLSession \(identifier)")
+        Logger.sharedIfInitialized?.log("App \(self.episodeId)", "handleEventsForBackgroundURLSession")
         completionHandler()
     }
     

@@ -33,7 +33,8 @@ import UIKit
             }
         }
         #endif
-        self.isPrimaryScene = true
+        // An early launch error still needs a visible window, without account lifecycle callbacks.
+        self.isPrimaryScene = !appDelegate.launchFailed
         appDelegate.attach(scene: windowScene, connectionOptions: connectionOptions)
         self.window = appDelegate.window
     }

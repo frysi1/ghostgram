@@ -218,6 +218,9 @@ public struct GGLegacyDefaults {
     /// `UserDefaults.standard` plus `group.<main bundle id>` (or the environment's legacy group).
     static func current() -> GGLegacyDefaults {
         var stores: [UserDefaults] = [UserDefaults.standard]
+        if GGCore.environment?.usesPrivateContainer == true {
+            return GGLegacyDefaults(stores: stores)
+        }
         var groupIdentifier = GGCore.environment?.legacyAppGroupIdentifier
         if groupIdentifier == nil, let bundleIdentifier = Bundle.main.bundleIdentifier {
             groupIdentifier = "group.\(bundleIdentifier)"

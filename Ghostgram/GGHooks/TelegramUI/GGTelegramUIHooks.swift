@@ -28,13 +28,13 @@ private var ggApplicationLaunched = false
 
 /// GHOST hook target: AppDelegate, as soon as the App Group path is known and before the
 /// AccountManager and the accounts exist.
-func ggApplicationDidLaunch(appGroupPath: String) {
+func ggApplicationDidLaunch(appGroupPath: String, usesPrivateContainer: Bool) {
     assert(Thread.isMainThread)
     if ggApplicationLaunched {
         return
     }
     ggApplicationLaunched = true
-    GGCore.bootstrap(GGCoreEnvironment(appGroupPath: appGroupPath, process: .app))
+    GGCore.bootstrap(GGCoreEnvironment(appGroupPath: appGroupPath, process: .app, usesPrivateContainer: usesPrivateContainer))
     // Screens GGSettingsUI can not link itself (it sits below SettingsUI).
     GGSettingsUIEnvironment.shared.makeTelegramLanguageController = { context in
         return LocalizationListController(context: context)

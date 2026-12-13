@@ -23,11 +23,13 @@ public struct GGCoreEnvironment {
     /// App Group of the previous Ghostgram installation, read by migrations. `nil` means
     /// `group.<main bundle id>`: the old app had the same bundle id.
     public let legacyAppGroupIdentifier: String?
+    public let usesPrivateContainer: Bool
 
-    public init(appGroupPath: String, process: GGProcessKind, legacyAppGroupIdentifier: String? = nil) {
+    public init(appGroupPath: String, process: GGProcessKind, legacyAppGroupIdentifier: String? = nil, usesPrivateContainer: Bool = false) {
         self.appGroupPath = appGroupPath
         self.process = process
         self.legacyAppGroupIdentifier = legacyAppGroupIdentifier
+        self.usesPrivateContainer = usesPrivateContainer
     }
 
     var ghostgramPath: String {

@@ -113,6 +113,12 @@ public final class Logger {
         })
     }
     
+    /// For lifecycle callbacks that may run before application launch has completed.
+    /// Normal callers must still use shared, which asserts on incorrect initialization.
+    public static var sharedIfInitialized: Logger? {
+        return sharedLogger
+    }
+
     public static var shared: Logger {
         if let sharedLogger = sharedLogger {
             return sharedLogger
