@@ -16,8 +16,8 @@ on:
         description: Recheck a simulator artifact from a previous manual run of this branch (run ID)
         type: string
         default: ''
-      device_only:
-        description: Retry the unsigned device package after a verified simulator build
+      personal_api:
+        description: Embed repository API secrets in the device build and encrypt the IPA with GG_IPA_PASSWORD
         type: boolean
         default: false
 
@@ -70,7 +70,11 @@ jobs:
     uses: ./.github/workflows/hosted-ios.yml
     with:
       xcode: ${{ inputs.xcode || '27.1' }}
-      device_only: ${{ inputs.device_only || false }}
+      personal_api: ${{ inputs.personal_api || false }}
+    secrets:
+      TELEGRAM_API_ID: ${{ inputs.personal_api && github.ref == 'refs/heads/fix/black-screen' && secrets.TELEGRAM_API_ID || '' }}
+      TELEGRAM_API_HASH: ${{ inputs.personal_api && github.ref == 'refs/heads/fix/black-screen' && secrets.TELEGRAM_API_HASH || '' }}
+      GG_IPA_PASSWORD: ${{ inputs.personal_api && github.ref == 'refs/heads/fix/black-screen' && secrets.GG_IPA_PASSWORD || '' }}
 
   checks:
     if: github.ref != 'refs/heads/build/xcode-26-compat' && github.ref != 'refs/heads/fix/black-screen'
