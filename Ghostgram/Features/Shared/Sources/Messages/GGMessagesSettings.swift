@@ -19,8 +19,13 @@ public enum GGNotificationDeliveryMode: String {
 }
 
 public enum GGMessagesSettings {
-    // MARK: Restrictions («Реклама и спойлеры»)
+    // MARK: Restrictions («Обходы ограничений»)
+    public static let copyProtectionBypass = GGSetting<Bool>("restrictions.copyProtectionBypass", default: false)
+    public static let forwardAttribution = GGSetting<Bool>("restrictions.forwardAttribution", default: false)
+    public static let keepSelfDestructingMedia = GGSetting<Bool>("restrictions.keepSelfDestructingMedia", default: false)
+    public static let screenshotBypass = GGSetting<Bool>("restrictions.screenshotBypass", default: false)
     public static let blockAds = GGSetting<Bool>("restrictions.blockAds", default: false)
+    public static let contentRestrictionsBypass = GGSetting<Bool>("restrictions.contentRestrictionsBypass", default: false)
     public static let revealSpoilers = GGSetting<Bool>("restrictions.revealSpoilers", default: false)
 
     // MARK: Sending («Отправка»)
@@ -94,7 +99,12 @@ public enum GGMessagesSettings {
 
     /// Touches every declaration so the registry knows them before export, search and migrations.
     static func declare() {
+        let _ = GGMessagesSettings.copyProtectionBypass
+        let _ = GGMessagesSettings.forwardAttribution
+        let _ = GGMessagesSettings.keepSelfDestructingMedia
+        let _ = GGMessagesSettings.screenshotBypass
         let _ = GGMessagesSettings.blockAds
+        let _ = GGMessagesSettings.contentRestrictionsBypass
         let _ = GGMessagesSettings.revealSpoilers
         let _ = GGMessagesSettings.wordReplacement
         let _ = GGMessagesSettings.antiCaps
