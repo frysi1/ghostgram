@@ -651,11 +651,32 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.buildConfig = buildConfig
         let signatureDict = BuildConfigExtra.signatureDict()
         
-        let apiId: Int32 = buildConfig.apiId
-        let apiHash: String = buildConfig.apiHash
-        if apiId == 0 || apiHash.isEmpty {
-            GGLaunchDiagnostics.event("configuration.api-credentials-missing", type: .error)
+        let localSetup: GGTelegramAPISetup?
+        let api: GGTelegramAPI?
+        if buildConfig.apiId == 0 {
+            guard let privateGroup else {
+                return self.failLaunch(.keychain)
+            }
+            let setup = GGTelegramAPISetup(accessGroup: privateGroup)
+            localSetup = setup
+            do {
+                api = try setup.load()
+            } catch {
+                GGLaunchDiagnostics.event("configuration.keychain-failed", type: .error)
+                return self.failLaunch(.keychain)
+            }
+            if api == nil {
+                GGLaunchDiagnostics.event("configuration.setup-required")
+            } else {
+                GGLaunchDiagnostics.event("configuration.local-loaded")
+            }
+        } else {
+            localSetup = nil
+            api = nil
+            GGLaunchDiagnostics.event("configuration.build-supplied")
         }
+        let apiId = api?.id ?? buildConfig.apiId
+        let apiHash = api?.hash ?? buildConfig.apiHash
         let languagesCategory = "ios"
         
         let autolockDeadine: Signal<Int32?, NoError>
@@ -1529,7 +1550,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> deliverOnMainQueue
             |> map { accountAndSettings -> UnauthorizedApplicationContext? in
                 return accountAndSettings.flatMap { account, otherAccountPhoneNumbers in
-                    return UnauthorizedApplicationContext(apiId: buildConfig.apiId, apiHash: buildConfig.apiHash, sharedContext: sharedApplicationContext.sharedContext, account: account, otherAccountPhoneNumbers: otherAccountPhoneNumbers)
+                    let auth = UnauthorizedApplicationContext(apiId: apiId, apiHash: apiHash, sharedContext: sharedApplicationContext.sharedContext, account: account, otherAccountPhoneNumbers: otherAccountPhoneNumbers)
+                    if let localSetup {
+                        auth.rootController.configureLocalAPI = { [weak auth] in
+                            if let host = auth?.rootController.view.window?.rootViewController {
+                                localSetup.present(from: host)
+                            }
+                        }
+                    }
+                    return auth
                 }
             }
         })

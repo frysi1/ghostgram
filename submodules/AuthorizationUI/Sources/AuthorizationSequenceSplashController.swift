@@ -29,6 +29,14 @@ public final class AuthorizationSequenceSplashController: ViewController {
     private let suggestedLocalization = Promise<SuggestedLocalizationInfo?>()
     private let activateLocalizationDisposable = MetaDisposable()
     
+    var setupBeforeLogin: (@MainActor () -> Void)?
+    var editLocalAPI: (@MainActor () -> Void)? {
+        didSet {
+            if oldValue == nil && self.editLocalAPI != nil {
+                self.startButton.view.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.editTelegramAPI(_:))))
+            }
+        }
+    }
     private let startButton: SolidRoundedButtonNode
     
     init(accountManager: AccountManager<TelegramAccountManagerTypes>, account: UnauthorizedAccount, theme: PresentationTheme) {
@@ -215,7 +223,17 @@ public final class AuthorizationSequenceSplashController: ViewController {
         }
     }
     
+    @objc private func editTelegramAPI(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            self.editLocalAPI?()
+        }
+    }
+
     private func activateLocalization(_ code: String) {
+        if let setupBeforeLogin = self.setupBeforeLogin {
+            setupBeforeLogin()
+            return
+        }
         let currentCode = self.accountManager.transaction { transaction -> String in
             if let current = transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self) {
                 return current.primaryComponent.languageCode

@@ -53,3 +53,17 @@ class GhostgramLaunchTests(unittest.TestCase):
         self.assertIn('category: "Startup"', code)
         self.assertNotIn("Logger.shared", code)
         self.assertNotIn("localizedDescription", code)
+
+    def test_api_identity_matches_network_and_login(self):
+        for consumer in ["NetworkInitializationArguments(", "UnauthorizedApplicationContext("]:
+            call = self.delegate.split(consumer, 1)[1]
+            self.assertTrue(call.lstrip().startswith("apiId: apiId,"))
+            self.assertTrue(call.split("apiId: apiId,", 1)[1].lstrip().startswith("apiHash: apiHash,"))
+        setup = source("Ghostgram/GGHooks/TelegramUI/GGTelegramAPISetup.swift")
+        self.assertIn("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", setup)
+        self.assertIn("field.isSecureTextEntry = true", setup)
+        self.assertNotIn("UserDefaults", setup)
+        auth = source("submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift")
+        state = auth.split("private func updateState", 1)[1]
+        self.assertLess(state.index("if self.apiId == 0"), state.index("self.phoneEntryController"))
+        self.assertIn("self.setViewControllers([self.splashController()]", state)

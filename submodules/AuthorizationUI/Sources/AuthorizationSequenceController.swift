@@ -41,6 +41,13 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
     private let sharedContext: SharedAccountContext
     private var account: UnauthorizedAccount
     private let otherAccountPhoneNumbers: ((String, AccountRecordId, Bool)?, [(String, AccountRecordId, Bool)])
+    public var configureLocalAPI: (@MainActor () -> Void)? {
+        didSet {
+            for case let controller as AuthorizationSequenceSplashController in self.viewControllers {
+                controller.editLocalAPI = self.configureLocalAPI
+            }
+        }
+    }
     private let apiId: Int32
     private let apiHash: String
     public var presentationData: PresentationData
@@ -143,6 +150,10 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
             controller = currentController
         } else {
             controller = AuthorizationSequenceSplashController(accountManager: self.sharedContext.accountManager, account: self.account, theme: self.presentationData.theme)
+            if self.apiId == 0 {
+                controller.setupBeforeLogin = { [weak self] in self?.configureLocalAPI?() }
+            }
+            controller.editLocalAPI = self.configureLocalAPI
             controller.nextPressed = { [weak self] strings in
                 if let strongSelf = self {
                     if let strings = strings {
@@ -1280,6 +1291,12 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         case .authorized:
             self.authorizationCompleted()
         case let .state(state):
+            // A previous diagnostic install may have persisted the phone-entry page.
+            // Do not request a code with the unconfigured public build's zero ID.
+            if self.apiId == 0 {
+                self.setViewControllers([self.splashController()], animated: false)
+                return
+            }
             switch state {
                 case .empty:
                     if let _ = self.viewControllers.last as? AuthorizationSequenceSplashController {
