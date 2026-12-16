@@ -26,7 +26,7 @@ finish() {
 trap finish EXIT
 mkdir -p diagnostics
 swiftc build-system/Tests/GGCheckScreen.swift -o "$work/check-screen"
-unzip -q "${1:-bazel-bin/Telegram/Telegram.ipa}" 'Payload/*' -d "$work"
+unzip -q "${1:-${GG_SIM_PACKAGE:-bazel-bin/Telegram/Telegram.ipa}}" 'Payload/*' -d "$work"
 xcrun simctl list -j > "$work/simulators.json"
 python3 - "$work/simulators.json" > "$work/target" <<'PY'
 import json, sys
@@ -111,7 +111,7 @@ stream_pid=""
 grep -F '[org.ghostgram.app:Startup]' diagnostics/system.log > diagnostics/startup.log
 cat diagnostics/startup.log
 test "$(grep -Fc 'interface.authorization-presented' diagnostics/startup.log)" -ge 3
-if grep -E 'ReportCrash.*Ghostgram|watchdog transgression' diagnostics/system.log; then exit 1; fi
+python3 build-system/GGLaunchEvents.py diagnostics/system.log
 for stage in storage.directory-failed scene.failure-visible storage.group-unavailable.using-private logger.pending logger.ready keychain.private.accessible passcode.configured ghostgram.ready storage.write-test-passed account-manager.ready shared-context.ready window.visible interface.authorization-presented; do
     grep -Fq "$stage" diagnostics/startup.log || { echo "Missing startup event $stage"; exit 1; }
 done
