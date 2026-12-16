@@ -1,4 +1,4 @@
-"""Re-evaluate existing simulator evidence. This never authorizes device packaging."""
+"""Require actual process, OSLog and UI evidence for every recorded simulator scenario."""
 from collections import defaultdict
 from datetime import datetime
 import hashlib

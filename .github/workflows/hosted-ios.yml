@@ -12,6 +12,9 @@ on:
       tests_only:
         type: boolean
         default: false
+      package_recorded:
+        type: boolean
+        default: false
       simulator_run:
         type: string
         default: ''
@@ -66,7 +69,7 @@ jobs:
           retention-days: 30
   recorded:
     name: Recheck recorded simulator evidence (no new launch)
-    if: inputs.tests_only && inputs.simulator_run != '' && github.event_name == 'workflow_dispatch'
+    if: (inputs.tests_only || inputs.package_recorded) && inputs.simulator_run != '' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -88,7 +91,8 @@ jobs:
              .head_sha' "$RUNNER_TEMP/source.json")
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/1/jobs" |
-            jq -e 'any(.jobs[]; .name == "hosted / simulator" and
+            jq -e --arg label "${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}" '
+              any(.jobs[]; .name == "hosted / simulator" and (.labels | index($label)) != null and
               any(.steps[]; .name == "Build Telegram/Telegram for arm64" and .conclusion == "success"))'
           git diff --exit-code --name-only "$source_sha" HEAD -- . ':!.github/workflows/' ':!docs/'             ':!build-system/GGLaunchSmoke.sh' ':!build-system/GGLaunchEvents.py' ':!build-system/Make/tests/'             ':!build-system/Tests/' ':!build-system/GGPortChecks.sh' ':!build-system/GGInspectIPA.py'
           echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
@@ -229,13 +233,13 @@ jobs:
       - name: Select the stock Apple Silicon toolchain
         run: *select-xcode
       - name: Check startup storage and lifecycle regressions
-        if: github.job == 'verified'
+        if: github.job == 'verified' || github.job == 'recorded_device'
         run: *startup
       - name: Check declarations in both iOS SDKs
-        if: github.job == 'verified'
+        if: github.job == 'verified' || github.job == 'recorded_device'
         run: *declarations
       - name: Validate provenance and exact simulator build inputs
-        if: github.job != 'device' && inputs.simulator_run != ''
+        if: (github.job == 'simulator' || github.job == 'verified') && inputs.simulator_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.simulator_run }}
@@ -256,7 +260,7 @@ jobs:
           echo "Simulator build [$source_sha]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN), same app sources" >> "$GITHUB_STEP_SUMMARY"
           echo "GG_SIM_PACKAGE=$RUNNER_TEMP/sim/Ghostgram-simulator.zip" >> "$GITHUB_ENV"
       - name: Retrieve the existing simulator for a fresh installation and all smoke checks
-        if: github.job != 'device' && inputs.simulator_run != ''
+        if: (github.job == 'simulator' || github.job == 'verified') && inputs.simulator_run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -335,7 +339,7 @@ jobs:
             "${make_cmd[@]}" 2>&1 | tee "diagnostics/$GITHUB_JOB.log"
           fi
       - name: Check simulator package before launch
-        if: github.job != 'device'
+        if: github.job == 'simulator' || github.job == 'verified'
         run: |
           ipa="${GG_SIM_PACKAGE:-bazel-bin/Telegram/Telegram.ipa}"
           unzip -Z1 "$ipa" | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
@@ -355,7 +359,7 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Verify startup and rendered login on a fresh simulator
-        if: github.job != 'device'
+        if: github.job == 'simulator' || github.job == 'verified'
         timeout-minutes: 25
         run: build-system/GGLaunchSmoke.sh
       - name: Run Ghostgram host test targets including persistence and migrations
@@ -430,8 +434,17 @@ jobs:
     steps: *build
 
   verified:
-    if: github.event_name == 'workflow_dispatch' && inputs.simulator_run != '' && !inputs.personal_api && !inputs.tests_only
+    if: github.event_name == 'workflow_dispatch' && inputs.simulator_run != '' && !inputs.personal_api && !inputs.tests_only && !inputs.package_recorded
     needs: contracts
     runs-on: *runner
     timeout-minutes: 350
+    steps: *build
+
+  recorded_device:
+    # Rebuild only from a proven run on the same SDK with no app-source differences.
+    # The recorded job requires four actual processes, UI frames and heartbeat records.
+    if: github.event_name == 'workflow_dispatch' && inputs.package_recorded && !inputs.personal_api && !inputs.tests_only && inputs.simulator_run != ''
+    needs: [contracts, recorded]
+    runs-on: *runner
+    timeout-minutes: 355
     steps: *build

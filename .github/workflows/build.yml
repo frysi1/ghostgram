@@ -24,6 +24,10 @@ on:
         description: Recheck a simulator artifact from a previous manual run of this branch (run ID)
         type: string
         default: ''
+      package_recorded:
+        description: Issue a diagnostic IPA after revalidating a recorded simulator run from identical sources
+        type: boolean
+        default: false
       simulator_run:
         description: Reuse the simulator from a manual run with identical application sources and Xcode
         type: string
@@ -114,6 +118,7 @@ jobs:
     with:
       xcode: ${{ inputs.xcode || '27.1' }}
       simulator_run: ${{ inputs.simulator_run }}
+      package_recorded: ${{ inputs.package_recorded }}
       tests_only: ${{ inputs.tests_only }}
       personal_api: ${{ inputs.personal_api || false }}
     secrets:
