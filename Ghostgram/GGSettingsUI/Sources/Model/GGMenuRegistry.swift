@@ -10,6 +10,12 @@ public enum GGMenuRegistry {
         GGMenuStorage.shared.add(row: row)
     }
 
+    /// The full-screen editor can reuse a control from the original settings screen.
+    /// Search, settings import and ownership always resolve to the original row.
+    public static func register(_ row: GGMenuRow, alternateOf original: String) {
+        GGMenuStorage.shared.addPresentation(row, alternateOf: original)
+    }
+
     /// Segments («Чаты / Папки / Типы») for a tab someone else created — usually a tab of the
     /// skeleton. Sections pick their segment with `GGMenuSectionDescriptor.segment`.
     public static func register(segments: [GGMenuSegment], for tab: GGMenuTabID) {
@@ -101,6 +107,23 @@ final class GGMenuStorage {
     private func invalidate() {
         self.sortedSectionsCache.removeAll()
         self.sortedRowsCache.removeAll()
+    }
+
+    private(set) var alternateRows = Set<String>()
+
+    func addPresentation(_ row: GGMenuRow, alternateOf original: String) {
+        assert(Thread.isMainThread)
+        guard let source = self.rowsById[original], self.rowsById[row.id] == nil,
+              !self.alternateRows.contains(original), source.section != row.section,
+              source.groupChildren == nil, row.groupChildren == nil,
+              source.anyBindings.map({ $0.key }) == row.anyBindings.map({ $0.key }) else {
+            assertionFailure("GGMenu: inconsistent alternate row \(row.id) for \(original)")
+            return
+        }
+        self.alternateRows.insert(row.id)
+        self.rowsById[row.id] = row
+        self.rowsBySection[row.section, default: []].append(row)
+        self.invalidate()
     }
 
     func add(row: GGMenuRow) {

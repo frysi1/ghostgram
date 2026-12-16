@@ -103,7 +103,7 @@ func ggMenuSearchIndex(menuContext: GGMenuContext) -> [GGMenuSearchEntry] {
             if let segmentId = section.segment, let segment = segments.first(where: { $0.id == segmentId }) {
                 path.append(segment.title())
             }
-            for row in storage.rows(in: section.id) {
+            for row in storage.rows(in: section.id) where !storage.alternateRows.contains(row.id) {
                 if !ggMenuRowIsVisible(row, menuContext: menuContext) {
                     continue
                 }

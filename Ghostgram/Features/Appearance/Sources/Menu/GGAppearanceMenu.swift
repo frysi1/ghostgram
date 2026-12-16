@@ -11,7 +11,8 @@ import GGAppearanceSettings
 /// «Профиль» part of «Профиль и Настройки». Every setting has exactly one row; titles are computed
 /// at display time; sliders write once, on release (the preview follows the finger).
 enum GGAppearanceMenu {
-    // «Свои пузыри» (OWN1108: its own screen, after the owner's reference; was a section of «Сообщения»).
+    static let messagesBubbles = GGMenuSectionID("appearance.messages.bubbles")
+    // The full-screen editor and the inline editor share the same settings.
     static let bubblesTab = GGMenuTabID("appearance.bubbles")
     static let bubblesCard = GGMenuSectionID("appearance.bubbles.card")
     static let bubblesShape = GGMenuSectionID("appearance.bubbles.shape")
@@ -103,7 +104,25 @@ enum GGAppearanceMenu {
             return GGFonts.selectedDisplayName
         })
 
-        // Bubbles: their own screen «Свои пузыри» (`registerBubbles`, OWN1108), linked from this tab.
+        // Bubbles.
+        GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.messagesBubbles, screen: .tab(tab), order: 300, header: { GGStrings.Appearance.Bubbles.header }, footer: { _ in GGStrings.Appearance.Bubbles.footer }))
+        let editorOn: (GGMenuContext) -> Bool = { _ in GGAppearanceSettings.bubbleEditor.value }
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.editor", section: GGAppearanceMenu.messagesBubbles, order: 100, title: { GGStrings.Appearance.Bubbles.editor }, subtitle: { GGStrings.Appearance.Bubbles.editorInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleEditor)), searchKeywords: { [GGStrings.Appearance.Bubbles.keywords] }))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.incomingRadius", section: GGAppearanceMenu.messagesBubbles, order: 200, title: { GGStrings.Appearance.Bubbles.incomingRadius }, kind: .slider(.global(GGAppearanceSettings.bubbleIncomingRadius), range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.outgoingRadius", section: GGAppearanceMenu.messagesBubbles, order: 300, title: { GGStrings.Appearance.Bubbles.outgoingRadius }, kind: .slider(.global(GGAppearanceSettings.bubbleOutgoingRadius), range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.padding", section: GGAppearanceMenu.messagesBubbles, order: 400, title: { GGStrings.Appearance.Bubbles.padding }, kind: .slider(.global(GGAppearanceSettings.bubblePadding), range: 0.0 ... 24.0, step: 1.0, format: GGAppearanceMenu.points), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.width", section: GGAppearanceMenu.messagesBubbles, order: 500, title: { GGStrings.Appearance.Bubbles.width }, kind: .slider(.global(GGAppearanceSettings.bubbleWidth), range: 40.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.backgroundOpacity", section: GGAppearanceMenu.messagesBubbles, order: 600, title: { GGStrings.Appearance.Bubbles.backgroundOpacity }, kind: .slider(.global(GGAppearanceSettings.bubbleBackgroundOpacity), range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.outlineOpacity", section: GGAppearanceMenu.messagesBubbles, order: 700, title: { GGStrings.Appearance.Bubbles.outlineOpacity }, kind: .slider(.global(GGAppearanceSettings.bubbleOutlineOpacity), range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent), isVisible: editorOn))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.reset", section: GGAppearanceMenu.messagesBubbles, order: 800, title: { GGStrings.Appearance.Bubbles.reset }, kind: .action({ _ in
+            GGAppearanceSettings.bubbleIncomingRadius.reset()
+            GGAppearanceSettings.bubbleOutgoingRadius.reset()
+            GGAppearanceSettings.bubblePadding.reset()
+            GGAppearanceSettings.bubbleWidth.reset()
+            GGAppearanceSettings.bubbleBackgroundOpacity.reset()
+            GGAppearanceSettings.bubbleOutlineOpacity.reset()
+        }), isVisible: editorOn, isDestructive: true))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.hideTails", section: GGAppearanceMenu.messagesBubbles, order: 900, title: { GGStrings.Appearance.Bubbles.hideTails }, subtitle: { GGStrings.Appearance.Bubbles.hideTailsInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleHideTails))))
 
         // Checkmarks.
         GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.messagesChecks, screen: .tab(tab), order: 400, header: { GGStrings.Appearance.Checkmarks.header }))
@@ -220,8 +239,13 @@ enum GGAppearanceMenu {
     }
 
     /// A slider drawn in its own capsule with an icon at each end (the owner's reference, OWN1108).
-    private static func registerCapsuleSlider(id: String, section: GGMenuSectionID, order: Int, title: @escaping () -> String, setting: GGSetting<Double>, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String, icons: (left: GGMenuIcon, right: GGMenuIcon), hidesTitle: Bool = false, isVisible: ((GGMenuContext) -> Bool)? = nil) {
-        GGMenuRegistry.register(GGMenuRow(id: id, section: section, order: order, title: title, kind: .slider(.global(setting), range: range, step: step, format: format), isVisible: isVisible))
+    private static func registerCapsuleSlider(id: String, alternateOf: String? = nil, section: GGMenuSectionID, order: Int, title: @escaping () -> String, setting: GGSetting<Double>, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String, icons: (left: GGMenuIcon, right: GGMenuIcon), hidesTitle: Bool = false, isVisible: ((GGMenuContext) -> Bool)? = nil) {
+        let row = GGMenuRow(id: id, section: section, order: order, title: title, kind: .slider(.global(setting), range: range, step: step, format: format), isVisible: isVisible)
+        if let alternateOf {
+            GGMenuRegistry.register(row, alternateOf: alternateOf)
+        } else {
+            GGMenuRegistry.register(row)
+        }
         GGMenuRowStyle.register(capsuleSlider: GGMenuRowStyle.CapsuleSlider(leftIcon: icons.left, rightIcon: icons.right, hidesTitle: hidesTitle), forRow: id)
     }
 
@@ -243,7 +267,7 @@ enum GGAppearanceMenu {
 
         // The card: the switch, the kind of bubble, the bubbles themselves, the tails.
         GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.bubblesCard, screen: .tab(tab), order: 100, header: { GGStrings.Appearance.Bubbles.header }, footer: { _ in GGStrings.Appearance.Bubbles.footer }))
-        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.editor", section: GGAppearanceMenu.bubblesCard, order: 100, title: { GGStrings.Appearance.Bubbles.editor }, subtitle: { GGStrings.Appearance.Bubbles.editorInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleEditor)), searchKeywords: { [GGStrings.Appearance.Bubbles.keywords] }))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.full.editor", section: GGAppearanceMenu.bubblesCard, order: 100, title: { GGStrings.Appearance.Bubbles.editor }, subtitle: { GGStrings.Appearance.Bubbles.editorInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleEditor)), searchKeywords: { [GGStrings.Appearance.Bubbles.keywords] }), alternateOf: "appearance.bubbles.editor")
         GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.style", section: GGAppearanceMenu.bubblesCard, order: 200, title: { GGStrings.Appearance.Bubbles.style }, kind: .choice(.global(GGAppearanceSettings.bubbleStyle), options: [
             GGMenuChoiceOption(value: GGBubbleStyle.solid.rawValue, title: { GGStrings.Appearance.Bubbles.styleSolid }),
             GGMenuChoiceOption(value: GGBubbleStyle.glass.rawValue, title: { GGStrings.Appearance.Bubbles.styleGlass })
@@ -253,22 +277,22 @@ enum GGAppearanceMenu {
         GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.preview", section: GGAppearanceMenu.bubblesCard, order: 300, title: { "" }, kind: .preview(.miniChat(GGAppearancePreview.configuration(scope: "appearance.bubbles", overlays: false, height: 132.0, content: { _ in
             return GGAppearancePreview.bubblesContent()
         })))))
-        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.hideTails", section: GGAppearanceMenu.bubblesCard, order: 400, title: { GGStrings.Appearance.Bubbles.hideTails }, subtitle: { GGStrings.Appearance.Bubbles.hideTailsInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleHideTails))))
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.full.hideTails", section: GGAppearanceMenu.bubblesCard, order: 400, title: { GGStrings.Appearance.Bubbles.hideTails }, subtitle: { GGStrings.Appearance.Bubbles.hideTailsInfo }, kind: .toggle(.global(GGAppearanceSettings.bubbleHideTails))), alternateOf: "appearance.bubbles.hideTails")
 
         // Shape.
         GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.bubblesShape, screen: .tab(tab), order: 200, header: { GGStrings.Appearance.Bubbles.shapeHeader }, isVisible: editorOn))
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.incomingRadius", section: GGAppearanceMenu.bubblesShape, order: 100, title: { GGStrings.Appearance.Bubbles.incomingRadius }, setting: GGAppearanceSettings.bubbleIncomingRadius, range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("square"), right: .system("circle")))
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.outgoingRadius", section: GGAppearanceMenu.bubblesShape, order: 200, title: { GGStrings.Appearance.Bubbles.outgoingRadius }, setting: GGAppearanceSettings.bubbleOutgoingRadius, range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("square"), right: .system("circle")))
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.padding", section: GGAppearanceMenu.bubblesShape, order: 300, title: { GGStrings.Appearance.Bubbles.padding }, setting: GGAppearanceSettings.bubblePadding, range: 0.0 ... 24.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("arrow.down.right.and.arrow.up.left"), right: .system("arrow.up.left.and.arrow.down.right")))
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.width", section: GGAppearanceMenu.bubblesShape, order: 400, title: { GGStrings.Appearance.Bubbles.width }, setting: GGAppearanceSettings.bubbleWidth, range: 40.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("square"), right: .system("rectangle")))
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.incomingRadius", alternateOf: "appearance.bubbles.incomingRadius", section: GGAppearanceMenu.bubblesShape, order: 100, title: { GGStrings.Appearance.Bubbles.incomingRadius }, setting: GGAppearanceSettings.bubbleIncomingRadius, range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("square"), right: .system("circle")))
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.outgoingRadius", alternateOf: "appearance.bubbles.outgoingRadius", section: GGAppearanceMenu.bubblesShape, order: 200, title: { GGStrings.Appearance.Bubbles.outgoingRadius }, setting: GGAppearanceSettings.bubbleOutgoingRadius, range: 0.0 ... 16.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("square"), right: .system("circle")))
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.padding", alternateOf: "appearance.bubbles.padding", section: GGAppearanceMenu.bubblesShape, order: 300, title: { GGStrings.Appearance.Bubbles.padding }, setting: GGAppearanceSettings.bubblePadding, range: 0.0 ... 24.0, step: 1.0, format: GGAppearanceMenu.points, icons: (left: .system("arrow.down.right.and.arrow.up.left"), right: .system("arrow.up.left.and.arrow.down.right")))
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.width", alternateOf: "appearance.bubbles.width", section: GGAppearanceMenu.bubblesShape, order: 400, title: { GGStrings.Appearance.Bubbles.width }, setting: GGAppearanceSettings.bubbleWidth, range: 40.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("square"), right: .system("rectangle")))
 
         // Fill and outline.
         GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.bubblesPaint, screen: .tab(tab), order: 300, header: { GGStrings.Appearance.Bubbles.paintHeader }, footer: { _ in GGStrings.Appearance.Bubbles.paintFooter }, isVisible: editorOn))
         let isGlass: (GGMenuContext) -> Bool = { _ in GGBubbleStyle(rawValue: GGAppearanceSettings.bubbleStyle.value) == .glass }
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.backgroundOpacity", section: GGAppearanceMenu.bubblesPaint, order: 100, title: { GGStrings.Appearance.Bubbles.backgroundOpacity }, setting: GGAppearanceSettings.bubbleBackgroundOpacity, range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("circle"), right: .system("circle.fill")), isVisible: { context in !isGlass(context) })
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.backgroundOpacity", alternateOf: "appearance.bubbles.backgroundOpacity", section: GGAppearanceMenu.bubblesPaint, order: 100, title: { GGStrings.Appearance.Bubbles.backgroundOpacity }, setting: GGAppearanceSettings.bubbleBackgroundOpacity, range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("circle"), right: .system("circle.fill")), isVisible: { context in !isGlass(context) })
         // Glass bubbles: their own transparency instead of the fill's opacity (2026-11-09).
         GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.glassTransparency", section: GGAppearanceMenu.bubblesPaint, order: 150, title: { GGStrings.Appearance.Bubbles.glassTransparency }, setting: GGAppearanceSettings.bubbleGlassTransparency, range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("square.fill.on.square.fill"), right: .system("square.on.square")), isVisible: isGlass)
-        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.outlineOpacity", section: GGAppearanceMenu.bubblesPaint, order: 200, title: { GGStrings.Appearance.Bubbles.outlineOpacity }, setting: GGAppearanceSettings.bubbleOutlineOpacity, range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("eye.slash"), right: .system("eye")))
+        GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.full.outlineOpacity", alternateOf: "appearance.bubbles.outlineOpacity", section: GGAppearanceMenu.bubblesPaint, order: 200, title: { GGStrings.Appearance.Bubbles.outlineOpacity }, setting: GGAppearanceSettings.bubbleOutlineOpacity, range: 0.0 ... 100.0, step: 5.0, format: GGAppearanceMenu.percent, icons: (left: .system("eye.slash"), right: .system("eye")))
         GGAppearanceMenu.registerCapsuleSlider(id: "appearance.bubbles.outlineWidth", section: GGAppearanceMenu.bubblesPaint, order: 300, title: { GGStrings.Appearance.Bubbles.outlineWidth }, setting: GGAppearanceSettings.bubbleOutlineWidth, range: 0.5 ... 3.0, step: 0.5, format: GGAppearanceMenu.halfPoints, icons: (left: .system("minus"), right: .system("plus")))
         GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.outlineColor", section: GGAppearanceMenu.bubblesPaint, order: 400, title: { GGStrings.Appearance.Bubbles.outlineColor }, kind: .action({ context in
             GGColorPicker.present(context: context, setting: GGAppearanceSettings.bubbleOutlineColor, fallback: context.presentationData.theme.chat.message.outgoing.primaryTextColor)
@@ -284,7 +308,7 @@ enum GGAppearanceMenu {
 
         // Reset (the switch stays as it is).
         GGMenuRegistry.register(section: GGMenuSectionDescriptor(id: GGAppearanceMenu.bubblesReset, screen: .tab(tab), order: 400, isVisible: editorOn))
-        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.reset", section: GGAppearanceMenu.bubblesReset, order: 100, title: { GGStrings.Appearance.Bubbles.reset }, kind: .action({ _ in
+        GGMenuRegistry.register(GGMenuRow(id: "appearance.bubbles.full.reset", section: GGAppearanceMenu.bubblesReset, order: 100, title: { GGStrings.Appearance.Bubbles.reset }, kind: .action({ _ in
             GGAppearanceSettings.bubbleStyle.reset()
             GGAppearanceSettings.bubbleIncomingRadius.reset()
             GGAppearanceSettings.bubbleOutgoingRadius.reset()
@@ -295,7 +319,7 @@ enum GGAppearanceMenu {
             GGAppearanceSettings.bubbleOutlineOpacity.reset()
             GGAppearanceSettings.bubbleOutlineWidth.reset()
             GGAppearanceSettings.bubbleOutlineColor.reset()
-        }), isDestructive: true))
+        }), isDestructive: true), alternateOf: "appearance.bubbles.reset")
     }
 
     // MARK: «Жидкое стекло» (OWN1108)
