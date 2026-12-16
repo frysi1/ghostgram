@@ -12,8 +12,16 @@ on:
         type: choice
         options: ['27.1', '26.6']
         default: '27.1'
-      device_only:
-        description: Retry the unsigned device package after a verified simulator build
+      inventory_only:
+        description: Check secret availability and hosted Apple SDKs without compiling
+        type: boolean
+        default: false
+      replay_simulator:
+        description: Recheck a simulator artifact from a previous manual run of this branch (run ID)
+        type: string
+        default: ''
+      personal_api:
+        description: Embed repository API secrets in the device build and encrypt the IPA with GG_IPA_PASSWORD
         type: boolean
         default: false
 
@@ -21,15 +29,89 @@ permissions:
   contents: read
 
 jobs:
+  credentials:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/port/13.0-on-13.5' && inputs.inventory_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check availability without exposing Telegram credentials
+        env:
+          HAS_ID: ${{ secrets.TELEGRAM_API_ID != '' }}
+          HAS_HASH: ${{ secrets.TELEGRAM_API_HASH != '' }}
+          HAS_PASSWORD: ${{ secrets.GG_IPA_PASSWORD != '' }}
+        run: |
+          echo "Telegram API ID configured = $HAS_ID"
+          echo "Telegram API hash configured = $HAS_HASH"
+          echo "IPA passphrase configured = $HAS_PASSWORD"
+  inventory:
+    if: github.event_name == 'workflow_dispatch' && inputs.inventory_only
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - name: Check actual installed SDKs and simulator runtimes
+        run: |
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          xcrun simctl list runtimes
+          df -h /
+  replay:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/port/13.0-on-13.5' && inputs.replay_simulator != ''
+    permissions:
+      contents: read
+      actions: read
+    runs-on: xcode-27
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require this repository's manual workflow on the same branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.replay_simulator }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          jq -e --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+             .head_branch == $branch and .event == "workflow_dispatch" and
+             .head_repository.full_name == $repo and .path == ".github/workflows/build.yml"
+          ' "$RUNNER_TEMP/run.json"
+          echo "Simulator binary from $(jq -r .head_sha "$RUNNER_TEMP/run.json")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.replay_simulator }}
+          name: Ghostgram-simulator-1
+          path: ${{ runner.temp }}/sim
+      - name: Boot and exercise the previously built app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          build-system/GGLaunchSmoke.sh "$RUNNER_TEMP/sim/Ghostgram-simulator.zip"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: launch-replay-${{ github.run_attempt }}
+          path: diagnostics/
+          retention-days: 30
+
   hosted:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/build/xcode-26-compat' || github.ref == 'refs/heads/fix/black-screen')
+    if: inputs.inventory_only == false && inputs.replay_simulator == '' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/build/xcode-26-compat' || github.ref == 'refs/heads/port/13.0-on-13.5')
     uses: ./.github/workflows/hosted-ios.yml
     with:
       xcode: ${{ inputs.xcode || '27.1' }}
-      device_only: ${{ inputs.device_only || false }}
+      personal_api: ${{ inputs.personal_api || false }}
+    secrets:
+      TELEGRAM_API_ID: ${{ inputs.personal_api && github.ref == 'refs/heads/port/13.0-on-13.5' && secrets.TELEGRAM_API_ID || '' }}
+      TELEGRAM_API_HASH: ${{ inputs.personal_api && github.ref == 'refs/heads/port/13.0-on-13.5' && secrets.TELEGRAM_API_HASH || '' }}
+      GG_IPA_PASSWORD: ${{ inputs.personal_api && github.ref == 'refs/heads/port/13.0-on-13.5' && secrets.GG_IPA_PASSWORD || '' }}
 
   checks:
-    if: github.ref != 'refs/heads/build/xcode-26-compat' && github.ref != 'refs/heads/fix/black-screen'
+    if: github.ref != 'refs/heads/build/xcode-26-compat' && github.ref != 'refs/heads/port/13.0-on-13.5'
     # Inventory and regression tests for main, stabilization and PRs.
     runs-on: macos-26
     timeout-minutes: 30

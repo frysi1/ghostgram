@@ -9,9 +9,16 @@ on:
       xcode:
         type: string
         default: '27.1'
-      device_only:
+      personal_api:
         type: boolean
         default: false
+    secrets:
+      TELEGRAM_API_ID:
+        required: false
+      TELEGRAM_API_HASH:
+        required: false
+      GG_IPA_PASSWORD:
+        required: false
   push:
     branches: [build/xcode-26-compat]
     paths-ignore: [.github/workflows/pr-telegram.yml, docs/Ghostgram-CI.md]
@@ -20,7 +27,6 @@ permissions:
 
 jobs:
   sdk:
-    if: ${{ !inputs.device_only }}
     runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
@@ -43,11 +49,23 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           df -h /
           mkdir -p diagnostics
+      - name: Validate requested private build without printing credentials
+        if: inputs.personal_api
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          GG_IPA_PASSWORD: ${{ secrets.GG_IPA_PASSWORD }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/port/13.0-on-13.5
+          python3 build-system/GGHostedConfig.py check
       - name: Check startup storage and lifecycle regressions
         run: |
           swiftc -warnings-as-errors Ghostgram/GGHooks/TelegramUI/GGLaunchStorage.swift build-system/Tests/GGLaunchStorageTests.swift -o "$RUNNER_TEMP/launch-tests"
           "$RUNNER_TEMP/launch-tests"
-          python3 -m unittest discover -s build-system/Make/tests -p test_ghostgram_launch.py
+          python3 -m unittest discover -s build-system/Make/tests -p 'test_ghostgram*.py'
+          python3 build-system/GGChecks.py
+          python3 Ghostgram/Strings/check.py --strict
           for sdk in iphonesimulator iphoneos; do
             target=arm64-apple-ios15.0
             if [[ "$sdk" == iphonesimulator ]]; then target+=-simulator; fi
@@ -105,7 +123,7 @@ jobs:
           retention-days: 7
 
   simulator:
-    if: ${{ !inputs.device_only }}
+    needs: sdk
     runs-on: *runner
     timeout-minutes: 350
     steps: &build
@@ -147,60 +165,102 @@ jobs:
           cache: false
       - name: Compile Xray for device and simulator
         run: Ghostgram/Features/Vless/Core/build-core.sh --simulator
+      - name: Prepare an explicitly diagnostic build without login credentials
+        if: github.job == 'simulator' || !inputs.personal_api
+        run: python3 build-system/GGHostedConfig.py public
+      - name: Prepare private device configuration
+        if: github.job == 'device' && inputs.personal_api
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python3 build-system/GGHostedConfig.py personal
       - name: Build Telegram/Telegram for arm64
         shell: bash
+        env:
+          PRIVATE_BUILD: ${{ github.job == 'device' && inputs.personal_api }}
         run: |
           set -o pipefail
-          python3 - <<'PY'
-          import json
-          with open('build-system/ghostgram-configuration.example.json') as f:
-              config = json.load(f)
-          config.update(api_id="0", api_hash="0" * 32, team_id="0000000000")
-          with open("build-system/ghostgram-configuration.json", "w") as f:
-              json.dump(config, f)
-          PY
           echo 'build --//Telegram:disableProvisioningProfiles' >> build-system/GGXcode.bazelrc
           echo 'build --jobs=4' >> build-system/GGXcode.bazelrc
           configuration=debug_sim_arm64
           if [[ "$GITHUB_JOB" == device ]]; then
-            configuration=debug_arm64
+            configuration=release_arm64
             echo 'build --features=disable_legacy_signing' >> build-system/GGXcode.bazelrc
           fi
           df -h /
           make_cmd=(python3 -u build-system/Make/Make.py)
           if [[ "$GG_XCODE" == 26.6 ]]; then make_cmd+=(--overrideXcodeVersion); fi
-          "${make_cmd[@]}" build \
-            --configurationPath build-system/ghostgram-configuration.json \
-            --xcodeManagedCodesigning --buildNumber "$GITHUB_RUN_NUMBER" \
-            --configuration "$configuration" 2>&1 | tee "diagnostics/$GITHUB_JOB.log"
-      - name: Check the application, platform and Xray before uploading
+          make_cmd+=(build --configurationPath build-system/ghostgram-configuration.json
+            --xcodeManagedCodesigning --buildNumber "$GITHUB_RUN_NUMBER" --configuration "$configuration")
+          if [[ "$PRIVATE_BUILD" == true ]]; then
+            # Compiler flags can contain the API hash, including in transformed error messages.
+            umask 077
+            if ! "${make_cmd[@]}" > "$RUNNER_TEMP/private-build.log" 2>&1; then
+              echo "::error::Private build failed. Reproduce in public mode for shareable build logs."
+              exit 1
+            fi
+          else
+            "${make_cmd[@]}" 2>&1 | tee "diagnostics/$GITHUB_JOB.log"
+          fi
+      - name: Check simulator package before launch
+        if: github.job == 'simulator'
         run: |
           ipa=bazel-bin/Telegram/Telegram.ipa
-          test -s "$ipa"
           unzip -Z1 "$ipa" | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
-          unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/app.plist"
-          platform=$(plutil -extract DTPlatformName raw "$RUNNER_TEMP/app.plist")
-          plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/app.plist"
-          plutil -extract CFBundleVersion raw "$RUNNER_TEMP/app.plist"
+          unzip -p "$ipa" Payload/Ghostgram.app/Info.plist > "$RUNNER_TEMP/app.plist"
+          test "$(plutil -extract DTPlatformName raw "$RUNNER_TEMP/app.plist")" = iphonesimulator
+          test "$(plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/app.plist")" = org.ghostgram.app
           mkdir -p packages
-          if [[ "$GITHUB_JOB" == device ]]; then
-            test "$platform" = iphoneos
-            unzip -Z1 "$ipa" > "$RUNNER_TEMP/files"
-            if grep -E '/(embedded.mobileprovision|_CodeSignature/CodeResources)$' "$RUNNER_TEMP/files"; then exit 1; fi
-            cp "$ipa" packages/Ghostgram-unsigned.ipa
-          else
-            test "$platform" = iphonesimulator
-            cp "$ipa" packages/Ghostgram-simulator.zip
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          cp "$ipa" packages/Ghostgram-simulator.zip
+      - if: github.job == 'simulator'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Ghostgram-${{ github.job }}-${{ github.run_attempt }}
-          path: packages/
+          name: Ghostgram-simulator-${{ github.run_attempt }}
+          path: packages/Ghostgram-simulator.zip
           if-no-files-found: error
+          retention-days: 7
           compression-level: 0
-      - name: Verify startup on a fresh simulator without App Group access
+      - name: Verify startup and rendered login on a fresh simulator
         if: github.job == 'simulator'
+        timeout-minutes: 12
         run: build-system/GGLaunchSmoke.sh
+      - name: Verify and compress the complete unsigned arm64 application
+        if: github.job == 'device'
+        run: |
+          python3 build-system/GGInspectIPA.py bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/Ghostgram-unsigned.ipa" | tee diagnostics/ipa.json
+          python3 - <<'PY'
+          import json, os
+          with open('diagnostics/ipa.json') as f:
+              result = json.load(f)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              print('Ghostgram-unsigned.ipa', result['bytes'], 'bytes, SHA-256', result['sha256'], file=f)
+          PY
+      - name: Mark packages without API credentials as diagnostic only
+        if: github.job == 'device' && !inputs.personal_api
+        run: |
+          mv "$RUNNER_TEMP/Ghostgram-unsigned.ipa" "$RUNNER_TEMP/Ghostgram-diagnostic.ipa"
+          echo "::warning::Diagnostic IPA only. No Telegram API credentials. Login is unavailable."
+      - name: Verify pinned 7-Zip for encrypted distribution
+        if: github.job == 'device' && inputs.personal_api
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/ip7z/7zip/releases/download/26.06/7z2606-mac.tar.xz -o 7z.tar.xz
+          echo 'b6f17920b4240940461dac8ef4009891881ac44d2a5ead625ede2ec8472185dd  7z.tar.xz' | shasum -a 256 -c -
+          mkdir -p tools
+          tar -xJf 7z.tar.xz -C tools 7zz
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Encrypt and verify the personal IPA before upload
+        if: github.job == 'device' && inputs.personal_api
+        env:
+          GG_IPA_PASSWORD: ${{ secrets.GG_IPA_PASSWORD }}
+        run: python3 build-system/GGHostedConfig.py protect "$RUNNER_TEMP/Ghostgram-unsigned.ipa" "$RUNNER_TEMP/Ghostgram-private.zip"
+      - if: github.job == 'device'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/${{ inputs.personal_api && 'Ghostgram-private.zip' || 'Ghostgram-diagnostic.ipa' }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - if: always()
         run: df -h /
       - if: always()
@@ -208,12 +268,10 @@ jobs:
         with:
           name: diagnostics-${{ github.job }}-${{ github.run_attempt }}
           path: diagnostics/
-          retention-days: 7
+          retention-days: 30
 
   device:
-    # Both builds test the same commit independently. Keep the IPA if the simulator cannot boot.
-    needs: sdk
-    if: ${{ !cancelled() && (needs.sdk.result == 'success' || inputs.device_only) }}
+    needs: [sdk, simulator]
     runs-on: *runner
     timeout-minutes: 350
     steps: *build
