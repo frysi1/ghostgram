@@ -5,7 +5,7 @@
   "extras.browser.system": "System Browser",
   "extras.link.forward": "Forward",
   "extras.link.share": "Share",
-  "extras.logout.reasons": "Telegram ended this session. This usually happens when the session was terminated from another device or the IP address changes often (for example, when a proxy is turned on and off).",
+  "extras.logout.reasons": "Telegram ended this session. This usually happens when the session was terminated from another device or the IP address changes often (for example, when a VPN is turned on and off).",
   "extras.menu.addAccountRow": "Always show “Add Account” in Settings",
   "extras.menu.addAccountRowInfo": "The row is there with a single account too, not only from two",
   "extras.menu.adminListsForAllAdmins": "Member Lists for All Admins",
