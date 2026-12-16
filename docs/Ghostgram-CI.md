@@ -1,36 +1,79 @@
-# Ghostgram iOS 13.5 from GitHub Actions
+# Ghostgram 13.5 с функциями версии 13.0
 
-The rollback commit is `3d21282cdfde03d8f0abf18cb98a35954b87b256`.
+Ветка `port/13.0-on-13.5` основана на `build/xcode-26-compat` (`adaaa510`).
+Эталон настроек и функций — `ichmagmaus111/ghostgram@df95ba56`, последняя
+опубликованная версия 13.0 перед 13.1.1. Официальные теги Telegram —
+`release-13.0.0` (`f1dd7a2d`) и `release-13.5` (`4334a025`).
+Отдельные точки отсчёта для раннего запуска приложения и исходной ветки
+стабилизации — `247c94b9` и `3d21282c`.
 
-## Hosted builds from an iPhone
+## Сборка с iPhone
 
-In Safari open [Actions → CI](https://github.com/frysi1/ghostgram/actions/workflows/build.yml),
-tap **Run workflow** and select **build/xcode-26-compat**. The workflow at that
-ref calls `hosted-ios.yml`. You can also use **Re-run all jobs** on a hosted
-run. The signed workflow below is separate.
+1. Для входа в Telegram в Safari откройте [my.telegram.org](https://my.telegram.org/),
+   войдите в свой аккаунт и откройте **API development tools**. Если приложение
+   ещё не зарегистрировано, укажите название, короткое имя и платформу iOS.
+   Сохраните App api_id и App api_hash в менеджере паролей. Код подтверждения
+   входа вводите только на сайте Telegram.
+2. В форке откройте [Settings → Secrets and variables → Actions](https://github.com/frysi1/ghostgram/settings/secrets/actions).
+   Через **New repository secret** сохраните по отдельности `TELEGRAM_API_ID`
+   (число), `TELEGRAM_API_HASH` (32 шестнадцатеричных знака), `GG_IPA_PASSWORD`
+   (новый случайный пароль для архива из 20–128 печатных ASCII-символов без пробелов).
+   При необходимости в меню Safari выберите версию сайта для компьютера.
+   Эти значения нельзя помещать в Variables, параметры запуска, issue или логи.
+   Не давайте право записи в форк лицам, которым нельзя доверять секреты.
+3. Откройте [Actions → Ghostgram iOS](https://github.com/frysi1/ghostgram/actions/workflows/build.yml),
+   **Run workflow**, выберите `port/13.0-on-13.5` и Xcode 27.1. Проверьте код
+   ветки, особенно файлы workflow. Оставьте поля повторных запусков пустыми.
+   Для личного IPA включите `personal_api`. Если этого поля нет, не запускайте
+   личную сборку с другой ветки. Подготовку и запуск можно выполнить из Codex.
+4. Дождитесь успешных заданий contracts, sdk, simulator и device. В разделе
+   **Artifacts** личный выпуск называется `Ghostgram-private.zip`.
+   Полученный IPA содержит параметры приложения Telegram. Не распространяйте
+   ни его, ни пароль. Публичный репозиторий допускает скачивание артефактов
+   другими пользователями. Шифрование архива AES-256 ограничивает доступ
+   к его содержимому. На iPhone откройте ZIP в приложении с поддержкой
+   WinZip AES-256 и извлеките `Ghostgram-unsigned.ipa`. При наличии внешнего
+   ZIP GitHub сначала распакуйте его через «Файлы». В сводке device указаны
+   размер и SHA-256 именно IPA. Архив доступен семь суток.
+5. Импортируйте IPA в Feather, выберите собственную подпись и согласованный
+   профиль. По возможности сохраните прежние Bundle ID и команду разработчика.
+   Подпишите приложение, вложенные фреймворки и расширения. Сверьте права
+   профиля, включая группы и связку ключей. Не добавляйте права, не выданные
+   профилем. Сохраните предыдущую установку и данные до проверки обновления.
+   Сертификаты и закрытые ключи остаются на iPhone.
 
-The default [xcode-27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
-runs on Apple Silicon. The workflow selects Xcode 27.1, verifies the macOS
-major version and keeps the project's Bazel 9.2.0 binary and SHA-256 check.
-Manual dispatch accepts `xcode=26.6` to use `macos-26` for the experiment.
-Only that path uses Make.py's Xcode override. Use `device_only=true` to
-retry the IPA after a successful simulator run. Only this unsigned device
-job applies the rules_apple patch for profile-free app and extension bundles.
-Normal signing still requires provisioning profiles.
+## Что именно проверяется
 
-The SDK job probes Swift API availability on both platforms. SDK 26.5 lacks
-the iOS 27.1 reserved regions and the SIM authorization APIs. Builds against
-that SDK use the existing layout fallback and screen broadcast extension.
-The internal SIM diagnostic explains which SDK is needed. The simulator
-build compiles Xray and the full `Telegram/Telegram` target. A successful
-simulator package unlocks a fresh device job for an unsigned debug IPA.
-Diagnostic files are retained for seven days. Only `Ghostgram-simulator`
-and `Ghostgram-device` artifacts contain application packages.
+Штатный образ [xcode-27](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+использует Xcode 27.1, macOS 27 и закреплённый Bazel 9.2.0. Экспериментальный
+путь `macos-26` с Xcode 26.6 использует существующую адаптацию SDK 26.
+Публичная конфигурация собирает `Ghostgram-diagnostic.ipa` с нулевыми API-параметрами.
+Она проверяет запуск и отображение экрана входа. Для авторизации необходима
+личная сборка. Секреты не передаются в процесс симулятора или в PR.
 
-Hosted jobs use no signing secrets. Their test configuration has no usable
-Telegram API credentials and cannot authenticate users. The simulator
-archive is for arm64 simulators. An unsigned IPA needs provisioning and
-signing before installation on an iPhone.
+Симулятор создаётся заново. Проверяются обработка недоступного хранилища,
+запуск без App Group, сохранение и сброс настроек в двух процессах,
+обычный запуск, активность главного потока, системные события и текст
+на скриншотах. Запись экрана, снимки и OSLog находятся в
+`diagnostics-simulator-*`. Имена снимков обозначают плановые секунды,
+фактическая длительность команд приведена в `smoke.txt`.
+Проверка текстов на экране не доказывает успешный вход или отправку сообщений.
+
+Параметр `simulator_run` позволяет повторить полный набор проверок на уже
+скомпилированном артефакте первой попытки выбранного запуска. Используйте
+только ручной запуск той же ветки, с тем же SDK и идентичными исходниками
+приложения. Отличия допускаются только в сценариях проверок, упаковки и
+документации. Параметр `replay_simulator` служит для отдельного исследования
+старого запуска без выпуска IPA. Флаг `inventory_only` проверяет наличие
+секретов и инструментов. При нехватке машин GitHub можно повторить только
+неудачные задания. Неудачный smoke test блокирует выпуск.
+
+При отсутствии `group.<Bundle ID>` основное приложение использует изолированное
+хранилище в Application Support. Это отдельное пространство данных.
+При смене подписи, группы, Team ID или Bundle ID предыдущая сессия может стать
+недоступной. Без совместимых профилей функции расширений, фоновых уведомлений
+и общей связки ключей требуют отдельной проверки. Действительность параметров
+API устанавливается только при соединении с Telegram.
 
 ## Pull request announcements
 
