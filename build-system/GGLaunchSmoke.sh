@@ -16,7 +16,8 @@ finish() {
 }
 trap finish EXIT
 mkdir -p diagnostics
-unzip -q bazel-bin/Telegram/Telegram.ipa 'Payload/*' -d "$work"
+swiftc build-system/Tests/GGCheckScreen.swift -o "$work/check-screen"
+unzip -q "${1:-bazel-bin/Telegram/Telegram.ipa}" 'Payload/*' -d "$work"
 xcrun simctl list -j > "$work/simulators.json"
 python3 - "$work/simulators.json" > "$work/target" <<'PY'
 import json, sys
@@ -31,7 +32,7 @@ device = min(phones, key=lambda t: {'iPhone 16 Pro Max': 0, 'iPhone 17': 1}.get(
 print(device['identifier'], runtime['identifier'])
 PY
 read -r device runtime < "$work/target"
-echo "Booting $device on $runtime"
+echo "Booting $device on $runtime" | tee diagnostics/smoke.txt
 udid=$(xcrun simctl create "Ghostgram Launch $GITHUB_RUN_ID" "$device" "$runtime")
 xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$work/Payload/Ghostgram.app"
@@ -39,29 +40,60 @@ data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
 private="$data/Library/Application Support/GhostgramPrivate"
 mkdir -p "$(dirname "$private")"
 test ! -e "$private"
-predicate='subsystem == "org.ghostgram.app" AND category == "Startup"'
-xcrun simctl spawn "$udid" log stream --style compact --predicate "$predicate" > diagnostics/startup.log &
+predicate='(subsystem == "org.ghostgram.app" AND category == "Startup") OR ((process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash") AND (eventMessage CONTAINS "org.ghostgram.app" OR eventMessage CONTAINS "Ghostgram"))'
+xcrun simctl spawn "$udid" log stream --style compact --predicate "$predicate" > diagnostics/system.log &
 stream_pid=$!
 sleep 2
 # Make creation of the private directory fail before the logger can be installed.
 touch "$private"
-xcrun simctl launch "$udid" "$bundle" --gg-test-no-app-group
-sleep 8
-xcrun simctl io "$udid" screenshot diagnostics/storage-error.png
-xcrun simctl terminate "$udid" "$bundle"
+launch() {
+    local result
+    result=$(xcrun simctl launch "$udid" "$bundle" "$@")
+    app_pid=${result##*: }
+    [[ "$app_pid" =~ ^[0-9]+$ ]]
+    started=$SECONDS
+    echo "$result" | tee -a diagnostics/smoke.txt
+}
+capture() {
+    local delay=$((started + $1 - SECONDS))
+    if ((delay > 0)); then sleep "$delay"; fi
+    kill -0 "$app_pid"
+    xcrun simctl io "$udid" screenshot "diagnostics/$2.png"
+    echo "$2: PID $app_pid still running at $((SECONDS-started))s" | tee -a diagnostics/smoke.txt
+}
+stop_app() {
+    kill -0 "$app_pid"
+    xcrun simctl terminate "$udid" "$bundle"
+}
+launch --gg-test-no-app-group
+capture 8 storage-error
+stop_app
 rm "$private"
 # Exercise the exact same application and signing context with a writable sandbox.
-xcrun simctl launch "$udid" "$bundle" --gg-test-no-app-group
-sleep 25
-xcrun simctl io "$udid" screenshot diagnostics/private-start.png
-xcrun simctl terminate "$udid" "$bundle"
+launch --gg-test-no-app-group
+capture 3 private-03
+capture 10 private-10
+capture 25 private-25
+stop_app
+test -d "$private/telegram-data/logs/app-logs"
+test -d "$private/telegram-data/accounts-metadata"
+# Reopen the populated database, then run without any storage override.
+launch --gg-test-no-app-group
+capture 10 reopen
+stop_app
+launch
+capture 12 default
+stop_app
 sleep 2
 kill "$stream_pid" 2>/dev/null || true
 wait "$stream_pid" || true
 stream_pid=""
+grep -F '[org.ghostgram.app:Startup]' diagnostics/system.log > diagnostics/startup.log
 cat diagnostics/startup.log
-test -d "$private/telegram-data/logs/app-logs"
-test -d "$private/telegram-data/accounts-metadata"
+test "$(grep -Fc 'interface.authorization-presented' diagnostics/startup.log)" -ge 3
+if grep -E 'ReportCrash.*Ghostgram|watchdog transgression' diagnostics/system.log; then exit 1; fi
 for stage in storage.directory-failed scene.failure-visible storage.group-unavailable.using-private logger.pending logger.ready keychain.private.accessible passcode.configured ghostgram.ready storage.write-test-passed account-manager.ready shared-context.ready window.visible interface.authorization-presented; do
     grep -Fq "$stage" diagnostics/startup.log || { echo "Missing startup event $stage"; exit 1; }
 done
+# Allow a slow first frame. The settled UI must be visible in each scenario.
+"$work/check-screen" diagnostics/{storage-error,private-10,private-25,reopen,default}.png | tee -a diagnostics/smoke.txt
