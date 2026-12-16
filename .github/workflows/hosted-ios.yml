@@ -64,6 +64,61 @@ jobs:
           name: port-tests-${{ github.run_attempt }}
           path: ${{ runner.temp }}/port-tests.log
           retention-days: 30
+  recorded:
+    name: Recheck recorded simulator evidence (no new launch)
+    if: inputs.tests_only && inputs.simulator_run != '' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUN: ${{ inputs.simulator_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require origin, successful simulator compilation and identical application sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/source.json"
+          source_sha=$(jq -er --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+             select(.head_branch == $branch and .event == "workflow_dispatch" and
+             .head_repository.full_name == $repo and .path == ".github/workflows/build.yml") |
+             .head_sha' "$RUNNER_TEMP/source.json")
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/1/jobs" |
+            jq -e 'any(.jobs[]; .name == "hosted / simulator" and
+              any(.steps[]; .name == "Build Telegram/Telegram for arm64" and .conclusion == "success"))'
+          git diff --exit-code --name-only "$source_sha" HEAD -- . ':!.github/workflows/' ':!docs/'             ':!build-system/GGLaunchSmoke.sh' ':!build-system/GGLaunchEvents.py' ':!build-system/Make/tests/'             ':!build-system/Tests/' ':!build-system/GGPortChecks.sh' ':!build-system/GGInspectIPA.py'
+          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.simulator_run }}
+          name: diagnostics-simulator-1
+          path: ${{ runner.temp }}/recorded
+      - name: Verify timestamped events, process IDs, account initialization, settings and five screenshots
+        run: |
+          if ! command -v tesseract >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+          fi
+          cd "$RUNNER_TEMP/recorded"
+          python3 "$GITHUB_WORKSPACE/build-system/Tests/GGRecordedLaunch.py" . "$RUN" "$SOURCE_SHA" recorded.json
+          echo "Analyzed [recorded launch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN) at $SOURCE_SHA. No new simulator launch or device build." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recorded-ui-${{ inputs.simulator_run }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/recorded/recorded.json
+            ${{ runner.temp }}/recorded/startup.log
+            ${{ runner.temp }}/recorded/smoke.txt
+            ${{ runner.temp }}/recorded/*.png
+            ${{ runner.temp }}/recorded/launch.mp4
+          if-no-files-found: error
+          retention-days: 30
+
   sdk:
     # Public replay runs the SDK, smoke, host tests and release sequentially in one VM.
     # A private build always uses a fresh VM after the simulator process exits.
