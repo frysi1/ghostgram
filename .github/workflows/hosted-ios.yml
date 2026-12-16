@@ -301,7 +301,7 @@ jobs:
           compression-level: 0
       - name: Verify startup and rendered login on a fresh simulator
         if: github.job != 'device'
-        timeout-minutes: 12
+        timeout-minutes: 25
         run: build-system/GGLaunchSmoke.sh
       - name: Run Ghostgram host test targets including persistence and migrations
         if: github.job != 'device'

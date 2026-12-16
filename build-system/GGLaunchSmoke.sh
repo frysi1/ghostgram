@@ -124,4 +124,15 @@ if [[ $# == 0 ]]; then
     test -s diagnostics/launch.mp4
 fi
 # Allow a slow first frame. The settled UI must be visible in each scenario.
-"$work/check-screen" diagnostics/{storage-error,private-10,private-25,reopen,default}.png | tee -a diagnostics/smoke.txt
+frames=(diagnostics/{storage-error,private-10,private-25,reopen,default}.png)
+if "$work/check-screen" "${frames[@]}" | tee -a diagnostics/smoke.txt; then
+    echo "Vision verified all settled screens"
+else
+    status=$?
+    # A missing label is a real test failure. Only switch engines on a Vision runtime error.
+    if [[ "$status" != 75 ]]; then exit "$status"; fi
+    if ! command -v tesseract >/dev/null; then
+        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tesseract
+    fi
+    python3 build-system/Tests/GGCheckScreen.py "${frames[@]}" | tee -a diagnostics/smoke.txt
+fi

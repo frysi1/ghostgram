@@ -12,7 +12,14 @@ for file in CommandLine.arguments.dropFirst() {
     let text = VNRecognizeTextRequest()
     text.recognitionLevel = .accurate
     text.recognitionLanguages = ["en-US"]
-    try VNImageRequestHandler(cgImage: image, options: [:]).perform([text])
+    do {
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([text])
+    } catch {
+        // Vision can throw _GenericObjCError.nilError on a hosted machine.
+        // EX_TEMPFAIL requests independent OCR of every frame, including this one.
+        print("Vision could not process \(url.lastPathComponent): \(error)")
+        exit(75)
+    }
     let words = (text.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
     let recognized = words.joined(separator: " ")
     let expected: [String]
