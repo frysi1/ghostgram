@@ -65,7 +65,9 @@ jobs:
           path: ${{ runner.temp }}/port-tests.log
           retention-days: 30
   sdk:
-    if: inputs.tests_only != true
+    # Public replay runs the SDK, smoke, host tests and release sequentially in one VM.
+    # A private build always uses a fresh VM after the simulator process exits.
+    if: inputs.tests_only != true && (inputs.simulator_run == '' || inputs.personal_api)
     runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
@@ -99,7 +101,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/port/13.0-on-13.5
           python3 build-system/GGHostedConfig.py check
       - name: Check startup storage and lifecycle regressions
-        run: |
+        run: &startup |
           swiftc -warnings-as-errors Ghostgram/GGHooks/TelegramUI/GGLaunchStorage.swift build-system/Tests/GGLaunchStorageTests.swift -o "$RUNNER_TEMP/launch-tests"
           "$RUNNER_TEMP/launch-tests"
           python3 -m unittest discover -s build-system/Make/tests -p 'test_ghostgram*.py'
@@ -111,7 +113,7 @@ jobs:
             xcrun --sdk "$sdk" swiftc -warnings-as-errors -typecheck -target "$target" Ghostgram/GGHooks/TelegramUI/GGLaunch{Storage,Diagnostics}.swift
           done
       - name: Check declarations in both iOS SDKs
-        run: |
+        run: &declarations |
           cat > "$RUNNER_TEMP/probe.swift" <<'SWIFT'
           import UIKit
           import CoreTelephony
@@ -171,8 +173,14 @@ jobs:
           persist-credentials: false
       - name: Select the stock Apple Silicon toolchain
         run: *select-xcode
+      - name: Check startup storage and lifecycle regressions
+        if: github.job == 'verified'
+        run: *startup
+      - name: Check declarations in both iOS SDKs
+        if: github.job == 'verified'
+        run: *declarations
       - name: Validate provenance and exact simulator build inputs
-        if: github.job == 'simulator' && inputs.simulator_run != ''
+        if: github.job != 'device' && inputs.simulator_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.simulator_run }}
@@ -193,7 +201,7 @@ jobs:
           echo "Simulator build [$source_sha]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN), same app sources" >> "$GITHUB_STEP_SUMMARY"
           echo "GG_SIM_PACKAGE=$RUNNER_TEMP/sim/Ghostgram-simulator.zip" >> "$GITHUB_ENV"
       - name: Retrieve the existing simulator for a fresh installation and all smoke checks
-        if: github.job == 'simulator' && inputs.simulator_run != ''
+        if: github.job != 'device' && inputs.simulator_run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -220,7 +228,7 @@ jobs:
           git submodule update --init --recursive --depth 1 --jobs 6
           git submodule status --recursive > diagnostics/submodules.txt
           if grep -E '^[-+U]' diagnostics/submodules.txt; then exit 1; fi
-          if [[ "$GITHUB_JOB" == device ]]; then export GG_UNSIGNED_DEVICE=1; fi
+          if [[ "$GITHUB_JOB" != simulator ]]; then export GG_UNSIGNED_DEVICE=1; fi
           build-system/GGApplyPatches.sh
           build-system/GGXcodeConfig.sh
           echo 'build --//Telegram:disableProvisioningProfiles' >> build-system/GGXcode.bazelrc
@@ -245,14 +253,14 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python3 build-system/GGHostedConfig.py personal
       - name: Build Telegram/Telegram for arm64
-        if: github.job == 'device' || inputs.simulator_run == ''
+        if: github.job == 'simulator' && inputs.simulator_run == ''
         shell: bash
         env:
           PRIVATE_BUILD: ${{ github.job == 'device' && inputs.personal_api }}
-        run: |
+        run: &compile |
           set -o pipefail
           configuration=debug_sim_arm64
-          if [[ "$GITHUB_JOB" == device ]]; then
+          if [[ "$GITHUB_JOB" != simulator ]]; then
             configuration=release_arm64
             echo 'build --features=disable_legacy_signing' >> build-system/GGXcode.bazelrc
           fi
@@ -272,7 +280,7 @@ jobs:
             "${make_cmd[@]}" 2>&1 | tee "diagnostics/$GITHUB_JOB.log"
           fi
       - name: Check simulator package before launch
-        if: github.job == 'simulator'
+        if: github.job != 'device'
         run: |
           ipa="${GG_SIM_PACKAGE:-bazel-bin/Telegram/Telegram.ipa}"
           unzip -Z1 "$ipa" | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
@@ -292,19 +300,30 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Verify startup and rendered login on a fresh simulator
-        if: github.job == 'simulator'
+        if: github.job != 'device'
         timeout-minutes: 12
         run: build-system/GGLaunchSmoke.sh
       - name: Run Ghostgram host test targets including persistence and migrations
-        if: github.job == 'simulator'
+        if: github.job != 'device'
         shell: bash
         run: |
           make_cmd=(python3 -u build-system/Make/Make.py)
           if [[ "$GG_XCODE" == 26.6 ]]; then make_cmd+=(--overrideXcodeVersion); fi
           "${make_cmd[@]}" test --configurationPath build-system/ghostgram-configuration.json --xcodeManagedCodesigning \
             --target //Ghostgram/... 2>&1 | tee diagnostics/ghostgram-tests.log
+      - name: Release the simulator archive after UI and host tests
+        if: github.job == 'verified'
+        run: |
+          rm "$GG_SIM_PACKAGE"
+          df -h /
+      - name: Build the release for an arm64 iPhone after simulator checks
+        if: github.job != 'simulator'
+        shell: bash
+        env:
+          PRIVATE_BUILD: ${{ github.job == 'device' && inputs.personal_api }}
+        run: *compile
       - name: Verify and compress the complete unsigned arm64 application
-        if: github.job == 'device'
+        if: github.job != 'simulator'
         run: |
           python3 build-system/GGInspectIPA.py bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/Ghostgram-unsigned.ipa" | tee diagnostics/ipa.json
           python3 - <<'PY'
@@ -315,12 +334,12 @@ jobs:
               print('Ghostgram-unsigned.ipa', result['bytes'], 'bytes, SHA-256', result['sha256'], file=f)
           PY
       - name: Mark packages without API credentials as diagnostic only
-        if: github.job == 'device' && !inputs.personal_api
+        if: github.job != 'simulator' && !inputs.personal_api
         run: |
           mv "$RUNNER_TEMP/Ghostgram-unsigned.ipa" "$RUNNER_TEMP/Ghostgram-diagnostic.ipa"
           echo "::warning::Diagnostic IPA only. No Telegram API credentials. Login is unavailable."
       - name: Verify pinned 7-Zip for encrypted distribution
-        if: github.job == 'device' && inputs.personal_api
+        if: github.job != 'simulator' && inputs.personal_api
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 https://github.com/ip7z/7zip/releases/download/26.06/7z2606-mac.tar.xz -o 7z.tar.xz
@@ -329,11 +348,11 @@ jobs:
           tar -xJf 7z.tar.xz -C tools 7zz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
       - name: Encrypt and verify the personal IPA before upload
-        if: github.job == 'device' && inputs.personal_api
+        if: github.job != 'simulator' && inputs.personal_api
         env:
           GG_IPA_PASSWORD: ${{ secrets.GG_IPA_PASSWORD }}
         run: python3 build-system/GGHostedConfig.py protect "$RUNNER_TEMP/Ghostgram-unsigned.ipa" "$RUNNER_TEMP/Ghostgram-private.zip"
-      - if: github.job == 'device'
+      - if: github.job != 'simulator'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: ${{ runner.temp }}/${{ inputs.personal_api && 'Ghostgram-private.zip' || 'Ghostgram-diagnostic.ipa' }}
@@ -351,6 +370,13 @@ jobs:
 
   device:
     needs: [contracts, sdk, simulator]
+    runs-on: *runner
+    timeout-minutes: 350
+    steps: *build
+
+  verified:
+    if: github.event_name == 'workflow_dispatch' && inputs.simulator_run != '' && !inputs.personal_api && !inputs.tests_only
+    needs: contracts
     runs-on: *runner
     timeout-minutes: 350
     steps: *build
