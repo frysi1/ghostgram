@@ -4,33 +4,72 @@ The rollback commit is `3d21282cdfde03d8f0abf18cb98a35954b87b256`.
 
 ## Hosted builds from an iPhone
 
-In Safari open [Actions → CI](https://github.com/frysi1/ghostgram/actions/workflows/build.yml),
-tap **Run workflow** and select **build/xcode-26-compat**. The workflow at that
-ref calls `hosted-ios.yml`. You can also use **Re-run all jobs** on a hosted
-run. The signed workflow below is separate.
+Use Safari and sign in to [the fork](https://github.com/frysi1/ghostgram).
+Select **Actions → [Ghostgram iOS](https://github.com/frysi1/ghostgram/actions/workflows/build.yml) → Run workflow → fix/black-screen**.
+Select **27.1**, leave **replay_simulator** empty and leave **personal_api** off
+for a public IPA. GitHub sometimes displays the name and input form from the
+default branch. Select the branch before starting the run. Do not select main.
+If Actions is disabled, check the repository's [Actions settings](https://github.com/frysi1/ghostgram/settings/actions)
+and any account warning on the Actions page. A workflow marked active can
+still be blocked by a repository or account restriction.
 
-The default [xcode-27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
-runs on Apple Silicon. The workflow selects Xcode 27.1, verifies the macOS
-major version and keeps the project's Bazel 9.2.0 binary and SHA-256 check.
-Manual dispatch accepts `xcode=26.6` to use `macos-26` for the experiment.
-Only that path uses Make.py's Xcode override. Use `device_only=true` to
-retry the IPA after a successful simulator run. Only this unsigned device
-job applies the rules_apple patch for profile-free app and extension bundles.
-Normal signing still requires provisioning profiles.
+The [xcode-27 runner](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+uses Apple Silicon. The workflow selects Xcode 27.1, verifies macOS 27 and
+keeps the project's Bazel 9.2.0 binary and digest check. Only the optional
+26.6 compatibility experiment uses Make.py's Xcode override.
 
-The SDK job probes Swift API availability on both platforms. SDK 26.5 lacks
-the iOS 27.1 reserved regions and the SIM authorization APIs. Builds against
-that SDK use the existing layout fallback and screen broadcast extension.
-The internal SIM diagnostic explains which SDK is needed. The simulator
-build compiles Xray and the full `Telegram/Telegram` target. A successful
-simulator package unlocks a fresh device job for an unsigned debug IPA.
-Diagnostic files are retained for seven days. Only `Ghostgram-simulator`
-and `Ghostgram-device` artifacts contain application packages.
+1. SDK checks cover both iOS platforms, Metal, storage and API validation.
+2. Build Xray and the full Telegram/Telegram target for the arm64 simulator.
+   The simulator always uses public mode and a fresh disposable iPhone.
+   Test a blocked storage directory, a missing group, a database reopen,
+   default launch and the API setup action. Check the process, main queue,
+   OSLog events and the rendered labels using Vision. Retain the screenshots,
+   setup recording, filtered system log and reports in diagnostics-simulator.
+   A replay uses an earlier manual run ID from the same branch and checks
+   that binary only. It never unlocks a device build.
+3. Only a successful simulator run unlocks release_arm64. The device job uses
+   the profile-free rules_apple patch. It verifies the bundle, executables,
+   iOS platform, extensions, resources, Xray and permissions, retaining the
+   smaller of the original and losslessly recompressed packages. Read the
+   byte count and SHA-256 of the **inner IPA** in the run summary or
+   diagnostics-device/ipa.json. Application artifacts expire in seven days.
+   Launch and packaging diagnostics expire in 30 days.
 
-Hosted jobs use no signing secrets. Their test configuration has no usable
-Telegram API credentials and cannot authenticate users. The simulator
-archive is for arm64 simulators. An unsigned IPA needs provisioning and
-signing before installation on an iPhone.
+### Telegram credentials and installation
+
+Create your own API application at [my.telegram.org/apps](https://my.telegram.org/apps).
+Use the numeric API ID and 32 hexadecimal characters from that application.
+Never send a login code, API Hash, signing key or password to a chat or issue.
+
+**Public mode** uses no personal build secrets. Download Ghostgram-unsigned.ipa
+from the successful device job, save it in Files and import it into your
+trusted signing application. Use your own valid certificate and matching
+profile for the app and each included extension. Preserve the bundle ID
+org.ghostgram.app and use the same signing identity on updates. Match the
+application identifier and Keychain prefix to the profile. Use the group
+group.org.ghostgram.app only if the profiles authorize it. A private fallback
+permits main-app storage without a group. Extensions cannot share that data.
+Changing the group, signing team or bundle ID can expose a different account
+store. Do not remove the previous installation as a troubleshooting step.
+
+After installation, tap **Start Messaging**, enter your credentials locally
+and tap **Save**. Close Ghostgram from the app switcher and reopen it before
+login. A long press on the welcome button reopens setup. The private Keychain
+item is device-only. Local credentials apply to the main app. Telegram still
+needs to validate the credentials and authorize the account.
+
+**Personal mode** also configures the extension binaries. On the iPhone,
+open [Settings → Secrets and variables → Actions](https://github.com/frysi1/ghostgram/settings/secrets/actions)
+and use **New repository secret** three times. Add TELEGRAM_API_ID,
+TELEGRAM_API_HASH and a unique password in GG_IPA_PASSWORD. Generate at
+least 20 random printable ASCII characters without spaces, at most 128.
+Store it in a password manager. Only run reviewed commits with personal_api
+checked. Missing or malformed inputs stop the job. Raw private compiler
+output stays on the ephemeral runner. The device artifact is an AES-256
+encrypted Ghostgram-private.zip. Open it locally with an AES ZIP reader,
+then sign the extracted IPA as above. The decrypted IPA contains recoverable
+API credentials. Do not redistribute it or upload it to a signing website.
+This mode does not require Apple secrets in Actions.
 
 ## Pull request announcements
 
@@ -40,14 +79,13 @@ and a `TELEGRAM_BOT_TOKEN` secret. Maintainers can preview a PR by number
 using the notification workflow with **dry_run** enabled. A change to this
 branch alone cannot replace the default branch's event trigger.
 
-## Optional signed builds on a private runner
+## Existing signed builds on other branches
 
-1. Enable Actions on your fork. Use a disposable Apple Silicon Mac (for example
-   a dedicated MacStadium Mac running an isolated macOS VM) with macOS 27,
-   Xcode 27.1 selected via xcode-select, matching SDKs, Metal tools, Python 3,
-   Git and adequate free disk. Confirm versions with the provider before renting.
-   For simulator tests install the iPhone 17 / iOS 26.5 runtime required by
-   ProfileModel and ChatHistoryListViewBackend. Go comes from the VLESS go.mod.
+The older signed workflow is independent of the hosted path above.
+These notes apply only to maintainers with existing signing infrastructure.
+
+1. Verify the selected Xcode 27.1 and SDKs, Metal tools, Python 3, Git and
+   Apple Silicon macOS 27 host. Go comes from the VLESS go.mod.
 2. Register a current ephemeral self-hosted GitHub Actions runner with default
    labels and a unique custom label. Store the custom label in the **repository**
    variable `GG_MACOS_RUNNER`. Do not set this to a hosted image name.
