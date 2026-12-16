@@ -82,6 +82,19 @@ capture 3 private-03
 capture 10 private-10
 stop_recording
 capture 25 private-25
+if [[ $# == 0 ]]; then
+    # simctl launch can return several seconds before didFinishLaunching. The
+    # second heartbeat runs 20 seconds after the auth UI, not after launch.
+    # Allow for log stream buffering and check this PID again after flushing.
+    deadline=$((SECONDS + 45))
+    while ! grep -Eq "Ghostgram\[$app_pid:.*interface.main-queue-20s" diagnostics/system.log; do
+        kill -0 "$app_pid"
+        if (( SECONDS >= deadline )); then break; fi
+        sleep 1
+    done
+    heartbeat_pid="$app_pid"
+    echo "Main queue observation ended at $((SECONDS-started))s for PID $app_pid" | tee -a diagnostics/smoke.txt
+fi
 stop_app
 test -d "$private/telegram-data/logs/app-logs"
 test -d "$private/telegram-data/accounts-metadata"
@@ -108,8 +121,7 @@ if [[ $# == 0 ]]; then
     for stage in settings.changed settings.reloaded settings.reset; do
         grep -Fq "$stage" diagnostics/startup.log || { echo "Missing settings event $stage"; exit 1; }
     done
-    grep -Fq 'interface.main-queue-5s' diagnostics/startup.log
-    grep -Fq 'interface.main-queue-20s' diagnostics/startup.log
+    python3 build-system/GGLaunchEvents.py diagnostics/startup.log "$heartbeat_pid"
     test -s diagnostics/launch.mp4
 fi
 # Allow a slow first frame. The settled UI must be visible in each scenario.
