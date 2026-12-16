@@ -12,6 +12,10 @@ on:
         type: choice
         options: ['27.1', '26.6']
         default: '27.1'
+      tests_only:
+        description: Check the port, run Xray locally and check availability of credentials on Linux only
+        type: boolean
+        default: false
       inventory_only:
         description: Check secret availability and hosted Apple SDKs without compiling
         type: boolean
@@ -35,7 +39,7 @@ permissions:
 
 jobs:
   credentials:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/port/13.0-on-13.5' && inputs.inventory_only
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/port/13.0-on-13.5' && (inputs.inventory_only || inputs.tests_only)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -110,6 +114,7 @@ jobs:
     with:
       xcode: ${{ inputs.xcode || '27.1' }}
       simulator_run: ${{ inputs.simulator_run }}
+      tests_only: ${{ inputs.tests_only }}
       personal_api: ${{ inputs.personal_api || false }}
     secrets:
       TELEGRAM_API_ID: ${{ inputs.personal_api && github.ref == 'refs/heads/port/13.0-on-13.5' && secrets.TELEGRAM_API_ID || '' }}

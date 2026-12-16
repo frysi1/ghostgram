@@ -9,6 +9,9 @@ on:
       xcode:
         type: string
         default: '27.1'
+      tests_only:
+        type: boolean
+        default: false
       simulator_run:
         type: string
         default: ''
@@ -43,6 +46,18 @@ jobs:
           swiftc --version
           build-system/GGPortChecks.sh 2>&1 | tee "$RUNNER_TEMP/port-tests.log"
         shell: bash
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: Ghostgram/Features/Vless/Core/go/go.mod
+          cache: false
+      - name: Test the actual Go bridge with a local VLESS peer and a local echo socket
+        shell: bash
+        run: |
+          cd Ghostgram/Features/Vless/Core/go
+          go build -mod=readonly -buildmode=c-shared -o "$RUNNER_TEMP/ggbridge.so" .
+          go vet -mod=readonly ./...
+          cd "$GITHUB_WORKSPACE"
+          timeout 60 python3 -u build-system/Tests/GGXrayLoopback.py "$RUNNER_TEMP/ggbridge.so" 2>&1 | tee -a "$RUNNER_TEMP/port-tests.log"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -50,6 +65,7 @@ jobs:
           path: ${{ runner.temp }}/port-tests.log
           retention-days: 30
   sdk:
+    if: inputs.tests_only != true
     runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
