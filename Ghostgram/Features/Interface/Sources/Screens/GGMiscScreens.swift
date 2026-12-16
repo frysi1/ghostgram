@@ -16,9 +16,7 @@ import GGFeaturesShared
 enum GGReactionScreens {
     static let maxCount = 16
 
-    /// The user's set: order (≡), delete, and one «Добавить» that opens Telegram's own reaction picker —
-    /// the expanded reaction panel: popular and recent reactions, every reaction of Telegram, custom emoji
-    /// from the packs, with search (OWN1108-B item 11; the four text buttons and the text field are gone).
+    /// Keep the original standard, recent, custom and typed choices alongside the unified picker.
     static func makeEditor(context: AccountContext) -> ViewController {
         weak var controllerRef: ViewController?
         let files = Promise<[Int64: TelegramMediaFile]>([:])
@@ -38,6 +36,20 @@ enum GGReactionScreens {
         let actions = GGListActions(select: { id in
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             switch id {
+            case "add.typed":
+                ggPresentTextPrompt(from: controllerRef, title: GGStrings.Interface.Reactions.typePrompt, text: "", placeholder: "👍", cancel: presentationData.strings.Common_Cancel, done: presentationData.strings.Common_Done, completion: { text in
+                    guard let emoji = GGReactionScreens.singleEmoji(text) else {
+                        controllerRef?.present(ggToast(context: context, text: GGStrings.Interface.Reactions.notEmoji), in: .window(.root))
+                        return
+                    }
+                    GGReactionScreens.add("e:" + emoji)
+                })
+            case "add.standard":
+                (controllerRef?.navigationController as? NavigationController)?.pushViewController(GGReactionScreens.makePicker(context: context, recent: false))
+            case "add.recent":
+                (controllerRef?.navigationController as? NavigationController)?.pushViewController(GGReactionScreens.makePicker(context: context, recent: true))
+            case "add.customEmoji":
+                GGReactionScreens.pickCustomEmoji(context: context, from: controllerRef)
             case "add":
                 GGReactionScreens.pickReaction(context: context, from: controllerRef)
             case "reset":
@@ -91,6 +103,10 @@ enum GGReactionScreens {
             }
             if list.count < GGReactionScreens.maxCount {
                 sections.append(GGListSection([
+                    .action(id: "add.standard", title: GGStrings.Interface.Reactions.addStandard, isDestructive: false),
+                    .action(id: "add.recent", title: GGStrings.Interface.Reactions.addRecent, isDestructive: false),
+                    .action(id: "add.customEmoji", title: GGStrings.Interface.Reactions.addCustomEmoji, isDestructive: false),
+                    .action(id: "add.typed", title: GGStrings.Interface.Reactions.addTyped, isDestructive: false),
                     .action(id: "add", title: GGStrings.Interface.Reactions.add, isDestructive: false),
                     .footer(GGStrings.Interface.Reactions.addInfo)
                 ]))
@@ -244,11 +260,144 @@ enum GGReactionScreens {
             controller?.present(ggToast(context: context, text: GGStrings.Interface.Reactions.full(max: "\(GGReactionScreens.maxCount)")), in: .window(.root))
         }
     }
+
+    /// Any custom emoji from the user's packs, through Telegram's own emoji picker (the one the
+    /// profile background icon uses); the file is remembered, nothing is resolved later.
+    private static func pickCustomEmoji(context: AccountContext, from controller: ViewController?) {
+        guard let controller else {
+            return
+        }
+        let sourceView: UIView = controller.displayNode.view
+        let selection = EmojiStatusSelectionController(
+            context: context,
+            mode: .backgroundSelection(completion: { file in
+                guard let file else {
+                    return
+                }
+                GGCustomReactions.remember(file)
+                GGReactionScreens.add("doc:\(file.fileId.id)")
+            }),
+            sourceView: sourceView,
+            emojiContent: EmojiPagerContentComponent.emojiInputData(
+                context: context,
+                animationCache: context.animationCache,
+                animationRenderer: context.animationRenderer,
+                isStandalone: false,
+                subject: .backgroundIcon,
+                hasTrending: false,
+                topReactionItems: [],
+                areUnicodeEmojiEnabled: false,
+                areCustomEmojiEnabled: true,
+                chatPeerId: context.account.peerId
+            ),
+            currentSelection: nil,
+            destinationItemView: {
+                return nil
+            }
+        )
+        controller.present(selection, in: .window(.root))
+    }
+
+    /// One emoji (a single extended grapheme cluster that renders as emoji), without U+FE0F.
+    static func singleEmoji(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 1, let character = trimmed.first else {
+            return nil
+        }
+        let isEmoji = character.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) })
+        if !isEmoji {
+            return nil
+        }
+        return trimmed.replacingOccurrences(of: "\u{FE0F}", with: "")
+    }
+
+    /// Telegram's standard reactions, or the recently used ones (custom emoji included). A check
+    /// adds or removes the reaction from the set.
+    private static func makePicker(context: AccountContext, recent: Bool) -> ViewController {
+        let items = Promise<[(value: String, title: String, label: String)]>([])
+        if recent {
+            items.set(combineLatest(
+                context.engine.data.subscribe(TelegramEngine.EngineData.Item.OrderedLists.ListItems(collectionId: Namespaces.OrderedItemList.CloudRecentReactions)),
+                context.engine.data.subscribe(TelegramEngine.EngineData.Item.OrderedLists.ListItems(collectionId: Namespaces.OrderedItemList.CloudTopReactions))
+            )
+            |> map { recentItems, topItems -> [(value: String, title: String, label: String)] in
+                var result: [(value: String, title: String, label: String)] = []
+                var seen = Set<String>()
+                for item in recentItems + topItems {
+                    guard let reaction = item.contents.get(RecentReactionItem.self) else {
+                        continue
+                    }
+                    switch reaction.content {
+                    case let .builtin(value):
+                        let key = "e:" + value.replacingOccurrences(of: "\u{FE0F}", with: "")
+                        if seen.insert(key).inserted {
+                            result.append((key, value, ""))
+                        }
+                    case let .custom(accessor):
+                        let file = accessor._parse()
+                        GGCustomReactions.remember(file)
+                        let key = "doc:\(file.fileId.id)"
+                        if seen.insert(key).inserted {
+                            result.append((key, GGReactionScreens.title(.custom(file.fileId.id), files: [file.fileId.id: file]), GGStrings.Interface.Reactions.customLabel))
+                        }
+                    case .stars:
+                        break
+                    }
+                }
+                return result
+            })
+        } else {
+            items.set(context.engine.stickers.availableReactions()
+            |> map { available -> [(value: String, title: String, label: String)] in
+                guard let available else {
+                    return []
+                }
+                var result: [(value: String, title: String, label: String)] = []
+                for reaction in available.reactions where reaction.isEnabled {
+                    if case let .builtin(value) = reaction.value {
+                        result.append(("e:" + value.replacingOccurrences(of: "\u{FE0F}", with: ""), value + "  " + reaction.title, reaction.isPremium ? GGStrings.Interface.Reactions.premiumLabel : ""))
+                    }
+                }
+                return result
+            })
+        }
+        let box = GGReactionPickerBox()
+        let update = items.get()
+        |> deliverOnMainQueue
+        |> map { value -> Void in
+            box.items = value
+            return Void()
+        }
+        let actions = GGListActions(select: { value in
+            var list = InterfaceSettings.customReactionsList.value
+            if let index = list.firstIndex(of: value) {
+                list.remove(at: index)
+                InterfaceSettings.customReactionsList.set(list)
+            } else {
+                GGReactionScreens.add(value)
+            }
+        })
+        return ggMakeInterfaceList(context: context, title: { recent ? GGStrings.Interface.Reactions.addRecent : GGStrings.Interface.Reactions.addStandard }, update: update, sections: { _ in
+            let list = Set(InterfaceSettings.customReactionsList.value)
+            var rows: [GGListRow] = []
+            for item in box.items {
+                rows.append(.check(id: item.value, title: item.title, subtitle: item.label.isEmpty ? nil : item.label, checked: list.contains(item.value)))
+            }
+            if rows.isEmpty {
+                rows.append(.footer(GGStrings.Interface.Reactions.nothingToAdd))
+            }
+            return [GGListSection(rows)]
+        }, actions: actions)
+    }
 }
 
 private final class GGReactionEditorBox {
     var files: [Int64: TelegramMediaFile] = [:]
     var isPremium = false
+}
+
+private final class GGReactionPickerBox {
+    var items: [(value: String, title: String, label: String)] = []
 }
 
 // MARK: - Quick buttons (bind_buttons)

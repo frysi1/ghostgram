@@ -41,7 +41,12 @@ public enum GGVlessModule {
         }, order: 0)
 
         GGProxySettingsEntry.providers.register(GGProxySettingsEntry(
-            status: GGVlessController.shared.status |> deliverOnMainQueue |> map { GGVlessText.status($0) },
+            status: GGVlessController.shared.status |> deliverOnMainQueue |> map { _ in
+                guard GGXrayCore.isBundled else {
+                    return GGStrings.Vless.ProxyEntry.notBundled
+                }
+                return GGVlessSettings.enabled.value ? GGStrings.Vless.ProxyEntry.on : GGStrings.Vless.ProxyEntry.off
+            },
             makeScreen: { ggVlessMakeServersController(context: $0) }
         ))
 

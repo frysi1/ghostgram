@@ -97,18 +97,29 @@ func ggNickBadgePriceLabel(_ price: GGNickBadgeServerConfig.Price) -> String {
     return parts.joined(separator: " · ")
 }
 
-// MARK: - Menu (Настройки Ghostgram)
+// MARK: - Menu (More › Nick badge)
 
 enum GGNickBadgeMenu {
     static func register() {
-        // Вкладки «Значок у ника» больше нет: экран с ценами и кнопкой бота в меню не показывается.
         GGMenuRegistry.register(GGMenuRow(
             id: "nickBadge.isEnabled",
-            section: .ghostgramSettingsData,
-            order: 900,
+            section: .main(of: .moreNickBadge),
+            order: 100,
             title: { GGStrings.NickBadge.Menu.show },
             subtitle: { GGStrings.NickBadge.Menu.showInfo },
             kind: .toggle(.global(GGNickBadgeSettings.isEnabled)),
+            searchKeywords: { [GGStrings.NickBadge.Menu.keywords] }
+        ))
+        GGMenuRegistry.register(GGMenuRow(
+            id: "nickBadge.screen",
+            section: .main(of: .moreNickBadge),
+            order: 200,
+            title: { GGStrings.NickBadge.Menu.screen },
+            subtitle: { GGStrings.NickBadge.Menu.screenInfo },
+            icon: .bundle("Chat/Context Menu/Tag"),
+            kind: .action({ context in
+                context.push(ggMakeNickBadgeScreen(context: context.context))
+            }),
             searchKeywords: { [GGStrings.NickBadge.Menu.keywords] }
         ))
     }
