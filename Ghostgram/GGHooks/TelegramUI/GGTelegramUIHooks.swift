@@ -65,6 +65,9 @@ func ggApplicationDidLaunch(appGroupPath: String, usesPrivateContainer: Bool) {
     GGFeatures.registerAll()
     GGCore.runGlobalMigrations()
     GGHookRegistry.freeze()
+    #if targetEnvironment(simulator)
+    ggCheckPortSettings(usesPrivateContainer: usesPrivateContainer)
+    #endif
 }
 
 func ggApplicationDidBecomeActive() {

@@ -26,6 +26,25 @@ permissions:
   contents: read
 
 jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare original settings and translations and run portable model tests
+        run: |
+          swiftc --version
+          build-system/GGPortChecks.sh 2>&1 | tee "$RUNNER_TEMP/port-tests.log"
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: port-tests-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/port-tests.log
+          retention-days: 30
   sdk:
     runs-on: &runner ${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 10
@@ -224,6 +243,14 @@ jobs:
         if: github.job == 'simulator'
         timeout-minutes: 12
         run: build-system/GGLaunchSmoke.sh
+      - name: Run Ghostgram host test targets including persistence and migrations
+        if: github.job == 'simulator'
+        shell: bash
+        run: |
+          make_cmd=(python3 -u build-system/Make/Make.py)
+          if [[ "$GG_XCODE" == 26.6 ]]; then make_cmd+=(--overrideXcodeVersion); fi
+          "${make_cmd[@]}" test --configurationPath build-system/ghostgram-configuration.json --xcodeManagedCodesigning \
+            --target //Ghostgram/... 2>&1 | tee diagnostics/ghostgram-tests.log
       - name: Verify and compress the complete unsigned arm64 application
         if: github.job == 'device'
         run: |
@@ -271,7 +298,7 @@ jobs:
           retention-days: 30
 
   device:
-    needs: [sdk, simulator]
+    needs: [contracts, sdk, simulator]
     runs-on: *runner
     timeout-minutes: 350
     steps: *build

@@ -87,7 +87,8 @@ if [[ $# == 0 ]]; then
         sleep 0.1
     done
 fi
-launch --gg-test-no-app-group --gg-test-main-queue
+export SIMCTL_CHILD_GG_DISPOSABLE_SIMULATOR=1
+launch --gg-test-no-app-group --gg-test-main-queue --gg-write-settings
 capture 3 private-03
 capture 10 private-10
 stop_recording
@@ -96,9 +97,10 @@ stop_app
 test -d "$private/telegram-data/logs/app-logs"
 test -d "$private/telegram-data/accounts-metadata"
 # Reopen the populated database, then run without any storage override.
-launch --gg-test-no-app-group
+launch --gg-test-no-app-group --gg-read-settings
 capture 10 reopen
 stop_app
+unset SIMCTL_CHILD_GG_DISPOSABLE_SIMULATOR
 launch
 capture 12 default
 stop_app
@@ -114,6 +116,9 @@ for stage in storage.directory-failed scene.failure-visible storage.group-unavai
     grep -Fq "$stage" diagnostics/startup.log || { echo "Missing startup event $stage"; exit 1; }
 done
 if [[ $# == 0 ]]; then
+    for stage in settings.changed settings.reloaded settings.reset; do
+        grep -Fq "$stage" diagnostics/startup.log || { echo "Missing settings event $stage"; exit 1; }
+    done
     grep -Fq 'interface.main-queue-5s' diagnostics/startup.log
     grep -Fq 'interface.main-queue-20s' diagnostics/startup.log
     test -s diagnostics/launch.mp4
