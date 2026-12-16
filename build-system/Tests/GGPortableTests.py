@@ -16,8 +16,8 @@ SUITES = {
                 "RegDate/Sources/Remote/GGRegDateRemoteResponse.swift", "RegDate/Tests/**/*.swift"],
     "Shared": ["Shared/Sources/Extras/GGMuteIntervals.swift", "Shared/Sources/GhostMode/GGSendDelaySeconds.swift",
                "Shared/Sources/Messages/GGScrollToNextMerge.swift", "Shared/Tests/*.swift"],
-    "AntiDelete.Quote": ["Shared/Sources/AntiDelete/Model/GGAntiDeleteQuote.swift",
-                         "AntiDelete/Tests/GGAntiDeleteQuoteTests.swift"],
+    "Core.Keys": ["../GGCore/Sources/Keys/GGKeys.swift", "../GGCore/Tests/GGKeysTests.swift"],
+    "AntiDelete": ["Shared/Sources/AntiDelete/Model/*.swift", "AntiDelete/Tests/*.swift"],
     "GGSettingsUI": ["../GGSettingsUI/Sources/Model/GGMenuGroupCount.swift",
                      "../GGSettingsUI/Tests/GGMenuGroupCountTests.swift"],
 }
@@ -47,7 +47,13 @@ def run_suite(name, patterns, work):
     main = work / "main.swift"
     main.write_text("import XCTest\nXCTMain([\n" + ",\n".join(tests) + "\n])\n")
     executable = work / name
-    subprocess.run(["swiftc", "-warnings-as-errors", *sources, main, "-o", executable], check=True)
+    flags = ["-warnings-as-errors"]
+    if name == "AntiDelete":
+        # These models only import the key types. Link the same implementation tested above.
+        subprocess.run(["swiftc", *flags, "-emit-module", "-emit-library", "-static", "-module-name", "GGCore",
+                        ROOT / "Ghostgram/GGCore/Sources/Keys/GGKeys.swift", "-o", work / "libGGCore.a"], check=True)
+        flags += ["-I", work, "-L", work, "-lGGCore"]
+    subprocess.run(["swiftc", *flags, *sources, main, "-o", executable], check=True)
     subprocess.run([executable], check=True)
 
 
