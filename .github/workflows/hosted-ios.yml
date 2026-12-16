@@ -9,6 +9,9 @@ on:
       xcode:
         type: string
         default: '27.1'
+      simulator_run:
+        type: string
+        default: ''
       personal_api:
         type: boolean
         default: false
@@ -24,6 +27,7 @@ on:
     paths-ignore: [.github/workflows/pr-telegram.yml, docs/Ghostgram-CI.md]
 permissions:
   contents: read
+  actions: read
 
 jobs:
   contracts:
@@ -151,6 +155,35 @@ jobs:
           persist-credentials: false
       - name: Select the stock Apple Silicon toolchain
         run: *select-xcode
+      - name: Validate provenance and exact simulator build inputs
+        if: github.job == 'simulator' && inputs.simulator_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.simulator_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/source.json"
+          source_sha=$(jq -er --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+             select(.head_branch == $branch and .event == "workflow_dispatch" and
+             .head_repository.full_name == $repo and .path == ".github/workflows/build.yml") |
+             .head_sha' "$RUNNER_TEMP/source.json")
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/1/jobs" |
+            jq -e --arg label "${{ inputs.xcode == '26.6' && 'macos-26' || 'xcode-27' }}" '
+              any(.jobs[]; .name == "hosted / simulator" and (.labels | index($label)) != null and
+                any(.steps[]; .name == "Build Telegram/Telegram for arm64" and .conclusion == "success"))'
+          git fetch --no-tags --depth=1 origin "$source_sha"
+          git diff --exit-code --name-only "$source_sha" HEAD -- . ':!.github/workflows/' ':!docs/'             ':!build-system/GGLaunchSmoke.sh' ':!build-system/GGLaunchEvents.py' ':!build-system/Make/tests/'             ':!build-system/Tests/' ':!build-system/GGPortChecks.sh' ':!build-system/GGInspectIPA.py'
+          echo "Simulator build [$source_sha]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN), same app sources" >> "$GITHUB_STEP_SUMMARY"
+          echo "GG_SIM_PACKAGE=$RUNNER_TEMP/sim/Ghostgram-simulator.zip" >> "$GITHUB_ENV"
+      - name: Retrieve the existing simulator for a fresh installation and all smoke checks
+        if: github.job == 'simulator' && inputs.simulator_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.simulator_run }}
+          name: Ghostgram-simulator-1
+          path: ${{ runner.temp }}/sim
       - name: Compile a Metal shader
         run: *metal
       - name: Verify the project Bazel binary and host
@@ -174,6 +207,8 @@ jobs:
           if [[ "$GITHUB_JOB" == device ]]; then export GG_UNSIGNED_DEVICE=1; fi
           build-system/GGApplyPatches.sh
           build-system/GGXcodeConfig.sh
+          echo 'build --//Telegram:disableProvisioningProfiles' >> build-system/GGXcode.bazelrc
+          echo 'build --jobs=4' >> build-system/GGXcode.bazelrc
           if [[ "$GG_XCODE" == 26.6 ]]; then
             grep -Fx 'build --define=gg_ios_sdk_26=1' build-system/GGXcode.bazelrc
           fi
@@ -194,13 +229,12 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python3 build-system/GGHostedConfig.py personal
       - name: Build Telegram/Telegram for arm64
+        if: github.job == 'device' || inputs.simulator_run == ''
         shell: bash
         env:
           PRIVATE_BUILD: ${{ github.job == 'device' && inputs.personal_api }}
         run: |
           set -o pipefail
-          echo 'build --//Telegram:disableProvisioningProfiles' >> build-system/GGXcode.bazelrc
-          echo 'build --jobs=4' >> build-system/GGXcode.bazelrc
           configuration=debug_sim_arm64
           if [[ "$GITHUB_JOB" == device ]]; then
             configuration=release_arm64
@@ -224,14 +258,16 @@ jobs:
       - name: Check simulator package before launch
         if: github.job == 'simulator'
         run: |
-          ipa=bazel-bin/Telegram/Telegram.ipa
+          ipa="${GG_SIM_PACKAGE:-bazel-bin/Telegram/Telegram.ipa}"
           unzip -Z1 "$ipa" | grep '/Frameworks/GGXrayCore.framework/GGXrayCore$'
           unzip -p "$ipa" Payload/Ghostgram.app/Info.plist > "$RUNNER_TEMP/app.plist"
           test "$(plutil -extract DTPlatformName raw "$RUNNER_TEMP/app.plist")" = iphonesimulator
           test "$(plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/app.plist")" = org.ghostgram.app
-          mkdir -p packages
-          cp "$ipa" packages/Ghostgram-simulator.zip
-      - if: github.job == 'simulator'
+          if [[ -z "${GG_SIM_PACKAGE:-}" ]]; then
+            mkdir -p packages
+            cp "$ipa" packages/Ghostgram-simulator.zip
+          fi
+      - if: github.job == 'simulator' && inputs.simulator_run == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Ghostgram-simulator-${{ github.run_attempt }}
