@@ -190,6 +190,14 @@ public final class AuthorizationSequenceSplashController: ViewController {
         super.viewDidAppear(animated)
         
         controller.viewDidAppear(animated)
+        #if targetEnvironment(simulator)
+        // Invoke the same Start action, without typing credentials or requesting an SMS.
+        if self.setupBeforeLogin != nil && CommandLine.arguments.contains("--gg-test-api-setup") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.startButton.pressed?()
+            }
+        }
+        #endif
     }
     
     public override func viewWillDisappear(_ animated: Bool) {

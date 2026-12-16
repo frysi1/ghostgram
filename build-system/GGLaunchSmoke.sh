@@ -6,7 +6,16 @@ bundle=org.ghostgram.app
 work=$(mktemp -d)
 udid=""
 stream_pid=""
+record_pid=""
+stop_recording() {
+    if [[ -n "$record_pid" ]]; then
+        kill -INT "$record_pid" 2>/dev/null || true
+        wait "$record_pid" || true
+        record_pid=""
+    fi
+}
 finish() {
+    stop_recording
     if [[ -n "$stream_pid" ]]; then kill "$stream_pid" 2>/dev/null || true; fi
     if [[ -n "$udid" ]]; then
         xcrun simctl shutdown "$udid" || true
@@ -70,7 +79,7 @@ capture 8 storage-error
 stop_app
 rm "$private"
 # Exercise the exact same application and signing context with a writable sandbox.
-launch --gg-test-no-app-group
+launch --gg-test-no-app-group --gg-test-main-queue
 capture 3 private-03
 capture 10 private-10
 capture 25 private-25
@@ -84,6 +93,20 @@ stop_app
 launch
 capture 12 default
 stop_app
+# Older replay artifacts do not have the main-queue probes or the setup dialog.
+if [[ $# == 0 ]]; then
+    xcrun simctl io "$udid" recordVideo --codec=h264 --force diagnostics/setup.mp4 > "$work/video.log" 2>&1 &
+    record_pid=$!
+    for _ in {1..30}; do
+        if grep -q 'Recording started' "$work/video.log"; then break; fi
+        sleep 0.1
+    done
+    launch --gg-test-no-app-group --gg-test-api-setup
+    capture 9 setup
+    stop_recording
+    test -s diagnostics/setup.mp4
+    stop_app
+fi
 sleep 2
 kill "$stream_pid" 2>/dev/null || true
 wait "$stream_pid" || true
@@ -95,5 +118,11 @@ if grep -E 'ReportCrash.*Ghostgram|watchdog transgression' diagnostics/system.lo
 for stage in storage.directory-failed scene.failure-visible storage.group-unavailable.using-private logger.pending logger.ready keychain.private.accessible passcode.configured ghostgram.ready storage.write-test-passed account-manager.ready shared-context.ready window.visible interface.authorization-presented; do
     grep -Fq "$stage" diagnostics/startup.log || { echo "Missing startup event $stage"; exit 1; }
 done
+if [[ $# == 0 ]]; then
+    grep -Fq 'interface.main-queue-5s' diagnostics/startup.log
+    grep -Fq 'interface.main-queue-20s' diagnostics/startup.log
+    grep -Fq 'configuration.setup-required' diagnostics/startup.log
+    "$work/check-screen" diagnostics/setup.png | tee -a diagnostics/smoke.txt
+fi
 # Allow a slow first frame. The settled UI must be visible in each scenario.
 "$work/check-screen" diagnostics/{storage-error,private-10,private-25,reopen,default}.png | tee -a diagnostics/smoke.txt

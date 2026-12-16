@@ -1700,6 +1700,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
                     GGLaunchDiagnostics.event("interface.authorization-presented")
+                    #if targetEnvironment(simulator)
+                    if CommandLine.arguments.contains("--gg-test-main-queue") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                            GGLaunchDiagnostics.event("interface.main-queue-5s")
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 20.0) {
+                            GGLaunchDiagnostics.event("interface.main-queue-20s")
+                        }
+                    }
+                    #endif
                 }))
             } else {
                 authContextReadyDisposable.set(nil)

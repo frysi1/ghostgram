@@ -15,7 +15,15 @@ for file in CommandLine.arguments.dropFirst() {
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([text])
     let words = (text.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
     let recognized = words.joined(separator: " ")
-    let expected = file.contains("storage-error") ? ["ghostgram", "storage"] : ["ghostgram", "start messaging"]
+    let expected: [String]
+    switch url.lastPathComponent {
+    case "storage-error.png":
+        expected = ["ghostgram", "storage"]
+    case "setup.png":
+        expected = ["telegram api", "cancel", "save"]
+    default:
+        expected = ["ghostgram", "start messaging"]
+    }
     let missing = expected.filter { !recognized.contains($0) }
     print("\(url.lastPathComponent) \(image.width)x\(image.height) missing labels: \(missing)")
     if !missing.isEmpty {
