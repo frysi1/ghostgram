@@ -28,18 +28,7 @@ mkdir -p diagnostics
 swiftc build-system/Tests/GGCheckScreen.swift -o "$work/check-screen"
 unzip -q "${1:-${GG_SIM_PACKAGE:-bazel-bin/Telegram/Telegram.ipa}}" 'Payload/*' -d "$work"
 xcrun simctl list -j > "$work/simulators.json"
-python3 - "$work/simulators.json" > "$work/target" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    inventory = json.load(f)
-runtimes = [r for r in inventory['runtimes'] if r['isAvailable'] and r['name'].startswith('iOS ')]
-if not runtimes:
-    sys.exit('No installed iOS simulator runtime')
-runtime = max(runtimes, key=lambda r: tuple(map(int, r['version'].split('.'))))
-phones = [t for t in runtime.get('supportedDeviceTypes', inventory['devicetypes']) if t['name'].startswith('iPhone')]
-device = min(phones, key=lambda t: {'iPhone 16 Pro Max': 0, 'iPhone 17': 1}.get(t['name'], 2))
-print(device['identifier'], runtime['identifier'])
-PY
+python3 build-system/Tests/GGSimulator.py "$work/simulators.json" > "$work/target"
 read -r device runtime < "$work/target"
 echo "Booting $device on $runtime" | tee diagnostics/smoke.txt
 udid=$(xcrun simctl create "Ghostgram Launch $GITHUB_RUN_ID" "$device" "$runtime")
